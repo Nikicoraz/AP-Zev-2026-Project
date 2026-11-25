@@ -5,3 +5,4 @@ edition = "2024"
 
 [dependencies]
 ap-2026-common-code = { git = "https://github.com/SharedCode-UniTn-AP-2026/Common_Code-AP_2026", branch = "main" }
+islandtrait = { package = "ap-2026-common-code-islandtrait", git = "https://github.com/SharedCode-UniTn-AP-2026/Common_Code-AP_2026.git" }
