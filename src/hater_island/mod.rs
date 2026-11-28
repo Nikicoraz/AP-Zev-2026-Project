@@ -106,6 +106,8 @@ impl HaterIsland {
     }
 }
 
+// todo(@Nikicoraz): add checks to offer services only to ships which are moored, even if the check should be done by the caller
+
 impl Island for HaterIsland {
     fn new(init: IslandInit) -> Self
     where
@@ -192,16 +194,19 @@ impl Island for HaterIsland {
 
     fn ask_clue(&mut self, ship: ShipId) -> IslandResponse {
         let i_params = self.get_island_params(ship);
+        let given_clues = *self.clues_given.get(&ship).unwrap_or(&0);
+
+        if given_clues >= i_params.requests_for_full_clue && given_clues != 0 {
+            return IslandResponse::NothingMore;
+        }
 
         if self.get_ship_wait_queue(ship).clue > self.current_round {
-            return IslandResponse::Wait(self.get_ship_wait_queue(ship).clue);
+            return IslandResponse::Wait(self.get_ship_wait_queue(ship).clue - self.current_round);
         }
 
         if self.current_round.is_multiple_of(7) && self.hated.contains(&ship) {
             return IslandResponse::Refused;
         }
-
-        let given_clues = *self.clues_given.get(&ship).unwrap_or(&0);
 
         let mut deviation = 0;
         let mut ret = Err(String::new());
@@ -216,6 +221,7 @@ impl Island for HaterIsland {
             deviation += 1;
         }
 
+        self.get_ship_wait_queue(ship).clue = self.current_round + i_params.clue_wait;
         IslandResponse::Respond(ret.unwrap())
     }
 
@@ -261,16 +267,19 @@ impl Island for HaterIsland {
 
 #[cfg(test)]
 mod tests {
-    // todo(@Nikicoraz): add tests
     // Test ideas:
-    // [ ] Determinism maintainment test
+    // [x] Determinism maintainment test
     // [x] Mooring test
-    // [ ] history test
-    // [ ] clue weakening and full clue test
-    // [ ] repairing test
+    // [x] history test
+    // [x] repairing test
+    // [x] clue weakening and full clue test
 
     use super::*;
     use geometry::Cell;
+
+    const HATED_1: ShipId = ShipId(4);
+    const HATED_2: ShipId = ShipId(0);
+    const LOVED: ShipId = ShipId(3);
 
     fn dummy_island_init() -> IslandInit {
         let clue = Clue::Within {
@@ -286,13 +295,44 @@ mod tests {
         }
     }
 
+    // Rng is only used to calculate hated and loved ships, can_moor, repair and ask_history
     #[test]
-    fn mooring_test() {
+    fn determinism_test() {
         let mut island = HaterIsland::new(dummy_island_init());
 
         // These are the hated ships
-        assert!(island.hated.contains(&ShipId(4)));
-        assert!(island.hated.contains(&ShipId(0)));
+        assert!(island.hated.contains(&HATED_1));
+        assert!(island.hated.contains(&HATED_2));
+
+        // Loved ship
+        assert!(island.loved.contains(&LOVED));
+
+        // Can moor
+        assert_eq!(island.can_moor(HATED_1), MoorResponse::Accepted);
+        assert_eq!(island.can_moor(HATED_1), MoorResponse::Accepted);
+        assert_eq!(island.can_moor(HATED_1), MoorResponse::Accepted);
+        assert_eq!(island.can_moor(HATED_1), MoorResponse::Refused);
+
+        assert_eq!(island.can_moor(HATED_2), MoorResponse::Accepted);
+        assert_eq!(island.can_moor(HATED_2), MoorResponse::Accepted);
+        assert_eq!(island.can_moor(HATED_2), MoorResponse::Accepted);
+        assert_eq!(island.can_moor(HATED_2), MoorResponse::Refused);
+
+        // Repair hull
+        assert_eq!(island.repair_hull(HATED_1), Some(RepairHullResponse::Refused));
+        assert_eq!(island.repair_hull(HATED_1), Some(RepairHullResponse::Refused));
+        assert_eq!(island.repair_hull(HATED_1), Some(RepairHullResponse::Accepted(2)));
+
+        // Ask history
+        assert_eq!(island.ask_history(HATED_1), None);
+        assert_eq!(island.ask_history(HATED_1), None);
+        assert_eq!(island.ask_history(HATED_1), None);
+        assert_eq!(island.ask_history(HATED_1), Some(BTreeMap::new()));
+    }
+
+    #[test]
+    fn mooring_test() {
+        let mut island = HaterIsland::new(dummy_island_init());
 
         // This ship has no trouble mooring
         assert!(!island.is_moored(ShipId(2)));
@@ -327,22 +367,141 @@ mod tests {
         assert!(island.is_moored(ShipId(3)));
     }
 
+    // history is written by the winners :(
     #[test]
-    fn test() {
+    fn ask_history_test() {
+        let ship_1 = ShipId(1);
+        let ship_2 = ShipId(2);
+        let ship_3 = ShipId(3);
+
         let mut island = HaterIsland::new(dummy_island_init());
 
-        assert!(island.hated.contains(&ShipId(4)));
-        assert!(island.hated.contains(&ShipId(0)));
+        assert_eq!(island.can_moor(ship_1), MoorResponse::Accepted);
+        island.moor(ship_1);
 
-        assert!(!island.is_moored(ShipId(2)));
-        assert_eq!(island.can_moor(ShipId(2)), MoorResponse::Accepted);
-        island.moor(ShipId(2));
-        assert!(island.is_moored(ShipId(2)));
+        assert_eq!(island.can_moor(ship_2), MoorResponse::Accepted);
+        island.moor(ship_2);
 
-        // Will fail since 0 is hated
-        assert_eq!(island.can_moor(ShipId(4)), MoorResponse::Accepted);
-        assert_eq!(island.can_moor(ShipId(4)), MoorResponse::Accepted);
-        assert_eq!(island.can_moor(ShipId(4)), MoorResponse::Accepted);
-        assert_eq!(island.can_moor(ShipId(4)), MoorResponse::Refused);
+        island.round_advance(2);
+
+        assert_eq!(island.can_moor(ship_3), MoorResponse::Accepted);
+        island.moor(ship_3);
+
+        island.leave_berth(ship_2);
+        assert!(!island.currently_moored.contains(&ship_2));
+
+        island.round_advance(3);
+        assert_eq!(island.can_moor(ship_2), MoorResponse::Accepted);
+        island.moor(ship_2);
+
+        let history = island.ask_history(ship_1);
+        assert!(history.is_some());
+
+        let history = history.expect("Checked in the assert");
+
+        assert_eq!(history.get(&ship_1).unwrap()[0], 1);
+
+        // First and second moor of the second ship
+        assert_eq!(history.get(&ship_2).unwrap()[0], 1);
+        assert_eq!(history.get(&ship_2).unwrap()[1], 3);
+
+        assert_eq!(history.get(&ship_3).unwrap()[0], 2);
+    }
+
+    #[test]
+    fn repair_test() {
+        let mut island = HaterIsland::new(dummy_island_init());
+
+        let ship_1 = ShipId(1);
+
+        assert_eq!(island.can_moor(ship_1), MoorResponse::Accepted);
+        island.moor(ship_1);
+
+        assert_eq!(island.can_moor(HATED_1), MoorResponse::Accepted);
+        island.moor(HATED_1);
+
+        assert_eq!(island.can_moor(LOVED), MoorResponse::Accepted);
+        island.moor(LOVED);
+
+        assert_eq!(
+            island.repair_hull(ship_1),
+            Some(RepairHullResponse::Accepted(
+                island.get_island_params(ship_1).hull_points_on_repair
+            ))
+        );
+
+        assert_eq!(
+            island.repair_hull(LOVED),
+            Some(RepairHullResponse::Accepted(
+                island.get_island_params(LOVED).hull_points_on_repair
+            ))
+        );
+
+        // Island will sometimes refuse the hated ship
+        assert_eq!(
+            island.repair_hull(HATED_1),
+            Some(RepairHullResponse::Accepted(
+                island.get_island_params(HATED_1).hull_points_on_repair
+            ))
+        );
+
+        assert_eq!(island.repair_hull(HATED_1), Some(RepairHullResponse::Refused));
+    }
+
+    #[test]
+    fn clues_test() {
+        let mut island = HaterIsland::new(dummy_island_init());
+
+        let ship_1 = ShipId(1);
+
+        let full_clue = dummy_island_init().clue;
+        let radius = dummy_island_init().params.archipelago_radius;
+        let weaken_times = island.get_island_params(ship_1).requests_for_full_clue;
+
+        // The loved ship instantly gets the full clue
+        assert_eq!(island.ask_clue(LOVED), IslandResponse::Respond(full_clue));
+
+        // Normal ships
+        assert_eq!(
+            island.ask_clue(ship_1),
+            IslandResponse::Respond(full_clue.weaken(radius, weaken_times).unwrap())
+        );
+
+        assert_eq!(island.ask_clue(ship_1), IslandResponse::Wait(2));
+
+        island.round_advance(2);
+        assert_eq!(island.ask_clue(ship_1), IslandResponse::Wait(1));
+
+        island.round_advance(3);
+        assert_eq!(
+            island.ask_clue(ship_1),
+            IslandResponse::Respond(full_clue.weaken(radius, weaken_times - 1).unwrap())
+        );
+
+        island.round_advance(4);
+        assert_eq!(island.ask_clue(ship_1), IslandResponse::Wait(1));
+
+        island.round_advance(5);
+        assert_eq!(
+            island.ask_clue(ship_1),
+            IslandResponse::Respond(full_clue.weaken(radius, weaken_times - 2).unwrap())
+        );
+
+        let mut remaining = weaken_times - 3;
+        let mut current_round = 5;
+
+        // Exhaust all remaining clues
+        while remaining > 0 {
+            current_round += island.get_island_params(ship_1).clue_wait;
+            island.round_advance(current_round);
+            assert_eq!(
+                island.ask_clue(ship_1),
+                IslandResponse::Respond(full_clue.weaken(radius, remaining).unwrap())
+            );
+
+            remaining -= 1;
+        }
+
+        assert_eq!(island.ask_clue(ship_1), IslandResponse::NothingMore);
     }
 }
