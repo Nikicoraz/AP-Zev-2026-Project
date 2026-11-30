@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, HashSet};
 const HATED_SHIPS: usize = 2;
 const BERTH_NUMBER: usize = 3;
 
+/// A struct that changes depending on if the ship is loved, hated or neutral
 struct IslandParams {
     pub clue_wait: u32,
     pub repair_delay: u32,
@@ -26,7 +27,9 @@ struct IslandParams {
     pub hull_points_on_repair: u32,
 }
 
+// The three instantiations of the params
 impl IslandParams {
+    /// Neutral ship
     fn default() -> IslandParams {
         IslandParams {
             clue_wait: 2,
@@ -37,6 +40,7 @@ impl IslandParams {
         }
     }
 
+    /// Hated ship
     fn hated() -> IslandParams {
         let mut init = Self::default();
         init.repair_delay *= 2;
@@ -48,6 +52,7 @@ impl IslandParams {
         init
     }
 
+    /// Loved ship
     fn loved() -> IslandParams {
         IslandParams {
             clue_wait: 0,
@@ -59,12 +64,20 @@ impl IslandParams {
     }
 }
 
+/// A struct to keep track of all the waiting of a Ship
+#[derive(Default)]
 struct Waiting {
     pub clue: u32,
     pub repair: u32,
     // pub ask: u32,
 }
 
+/// The Hater island
+///
+/// The ships that get designated as hated have a chance to be rejected for all actions, while
+/// the loved ship always succeeds
+///
+/// Creation of the island is managed by [`Island::new()`] of the [`Island`] trait
 pub struct HaterIsland {
     current_round: Round,
     clue: Clue,
@@ -79,6 +92,7 @@ pub struct HaterIsland {
 }
 
 impl HaterIsland {
+    // A helper function to log when a ship moors
     fn log_ship_mooring(&mut self, ship_id: ShipId) {
         match self.history.get_mut(&ship_id) {
             Some(registry) => {
@@ -90,6 +104,7 @@ impl HaterIsland {
         }
     }
 
+    // Get the island parameters by identifying the ship type
     fn get_island_params(&self, ship_id: ShipId) -> IslandParams {
         if self.hated.contains(&ship_id) {
             IslandParams::hated()
@@ -100,8 +115,9 @@ impl HaterIsland {
         }
     }
 
+    // Gets the wait ship of a queue or creates it if it doesn't exist
     fn get_ship_wait_queue(&mut self, ship_id: ShipId) -> &mut Waiting {
-        self.wait_queues.get_mut(&ship_id).expect("ShipId does not exist")
+        self.wait_queues.entry(ship_id).or_default()
     }
 }
 
@@ -118,7 +134,7 @@ impl Island for HaterIsland {
         // Copied by the `Copy` trait
         let mut samples: [ShipId; 6] = ShipId::ALL;
 
-        // Without shuffling the order of the elements is not random
+        // Shuffle the `ShipId`s and pick the first `HATED_SHIPS` as hated ships and the following as the loved one
         samples.shuffle(&mut rng);
 
         let mut i = 0;
@@ -128,18 +144,6 @@ impl Island for HaterIsland {
         }
 
         loved.insert(samples[i]);
-
-        let wait_queues = ShipId::ALL.iter().fold(BTreeMap::new(), |mut acc, ship_id| {
-            acc.insert(
-                *ship_id,
-                Waiting {
-                    clue: 0,
-                    repair: 0,
-                    // ask: 0,
-                },
-            );
-            acc
-        });
 
         HaterIsland {
             current_round: 1,
@@ -151,7 +155,7 @@ impl Island for HaterIsland {
             rng: RefCell::new(rng),
             hated,
             loved,
-            wait_queues,
+            wait_queues: BTreeMap::new(),
         }
     }
 
@@ -205,10 +209,12 @@ impl Island for HaterIsland {
             return IslandResponse::Wait(self.get_ship_wait_queue(ship).clue - self.current_round);
         }
 
+        // For reference: https://xkcd.com/221/
         if self.current_round.is_multiple_of(7) && self.hated.contains(&ship) {
             return IslandResponse::Refused;
         }
 
+        // If a weakened clue is not valid, the weakening can be reduced until it is
         let mut deviation = 0;
         let mut ret = Err(String::new());
         while ret.is_err() {
@@ -240,7 +246,6 @@ impl Island for HaterIsland {
         self.current_round = round;
     }
 
-    // It's not possible to use underscore bindings for clippy::pedantic, but is it issue worthy?
     fn repair_hull(&mut self, ship: ShipId) -> Option<RepairHullResponse> {
         if !self.is_moored(ship) {
             return None;
