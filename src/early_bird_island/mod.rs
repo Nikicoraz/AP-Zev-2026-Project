@@ -1,3 +1,8 @@
+//! An Early Bird Island
+//!
+//! This island provides full strength clue to ships which arrived earlier than others with lower mooring round.
+//! Later arrivals will moore more to get a clue than those which arrived earlier.
+
 #![deny(unsafe_code)]
 #![deny(clippy::pedantic)]
 use islandtrait::{
