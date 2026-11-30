@@ -69,7 +69,6 @@ pub struct HaterIsland {
     current_round: Round,
     clue: Clue,
     params: Params,
-    // todo(@Nikicoraz): Maybe change to the TypedIndex thing that the ship trait has
     history: BTreeMap<ShipId, Vec<Round>>, // This is to match the signature of the ask_history function
     currently_moored: Vec<ShipId>,
     clues_given: BTreeMap<ShipId, u32>,
@@ -105,8 +104,6 @@ impl HaterIsland {
         self.wait_queues.get_mut(&ship_id).expect("ShipId does not exist")
     }
 }
-
-// todo(@Nikicoraz): add checks to offer services only to ships which are moored, even if the check should be done by the caller
 
 impl Island for HaterIsland {
     fn new(init: IslandInit) -> Self
@@ -193,6 +190,10 @@ impl Island for HaterIsland {
     }
 
     fn ask_clue(&mut self, ship: ShipId) -> IslandResponse {
+        if !self.is_moored(ship) {
+            return IslandResponse::Refused;
+        }
+
         let i_params = self.get_island_params(ship);
         let given_clues = *self.clues_given.get(&ship).unwrap_or(&0);
 
@@ -241,6 +242,10 @@ impl Island for HaterIsland {
 
     // It's not possible to use underscore bindings for clippy::pedantic, but is it issue worthy?
     fn repair_hull(&mut self, ship: ShipId) -> Option<RepairHullResponse> {
+        if !self.is_moored(ship) {
+            return None;
+        }
+
         if self.hated.contains(&ship) && self.rng.borrow_mut().next_u64() % 100 < 50 {
             return Some(RepairHullResponse::Refused);
         }
@@ -257,6 +262,10 @@ impl Island for HaterIsland {
     }
 
     fn ask_history(&self, ship: ShipId) -> Option<BTreeMap<ShipId, Vec<Round>>> {
+        if !self.is_moored(ship) {
+            return None;
+        }
+
         if self.hated.contains(&ship) && self.rng.borrow_mut().next_u64() % 100 < 50 {
             return None;
         }
@@ -318,16 +327,19 @@ mod tests {
         assert_eq!(island.can_moor(HATED_2), MoorResponse::Accepted);
         assert_eq!(island.can_moor(HATED_2), MoorResponse::Refused);
 
+        island.moor(HATED_1);
         // Repair hull
         assert_eq!(island.repair_hull(HATED_1), Some(RepairHullResponse::Refused));
         assert_eq!(island.repair_hull(HATED_1), Some(RepairHullResponse::Refused));
         assert_eq!(island.repair_hull(HATED_1), Some(RepairHullResponse::Accepted(2)));
 
         // Ask history
+        let mut history = BTreeMap::new();
+        history.insert(HATED_1, vec![1]);
         assert_eq!(island.ask_history(HATED_1), None);
         assert_eq!(island.ask_history(HATED_1), None);
         assert_eq!(island.ask_history(HATED_1), None);
-        assert_eq!(island.ask_history(HATED_1), Some(BTreeMap::new()));
+        assert_eq!(island.ask_history(HATED_1), Some(history));
     }
 
     #[test]
@@ -459,9 +471,11 @@ mod tests {
         let weaken_times = island.get_island_params(ship_1).requests_for_full_clue;
 
         // The loved ship instantly gets the full clue
+        island.moor(LOVED);
         assert_eq!(island.ask_clue(LOVED), IslandResponse::Respond(full_clue));
 
         // Normal ships
+        island.moor(ship_1);
         assert_eq!(
             island.ask_clue(ship_1),
             IslandResponse::Respond(full_clue.weaken(radius, weaken_times).unwrap())
