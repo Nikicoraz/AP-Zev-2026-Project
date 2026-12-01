@@ -1,3 +1,4 @@
+use conformance::chart::Chart;
 use crate::chart::*;
 use geometry::{Cell, DefaultMap, Map, Terrain};
 use macroquad::color::{GRAY, YELLOW};
@@ -11,14 +12,14 @@ use shared::Params;
 pub async fn main() {
     let seed = random();
     let params = Params::default();
-    let generation_result = Chart::generate(seed, &params);
+    let generation_result = ZevChart::generate(seed, &params);
     let chart;
     match generation_result {
         Ok(returned_chart) => {
             chart = returned_chart;
-        }
-        Err(GenError::Error(message)) => {
-            panic!("{}", message);
+        },
+        Err(_) => {
+            panic!("Generation Error");
         }
     }
 

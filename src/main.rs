@@ -3,7 +3,7 @@
 
 mod cartographer;
 mod chart;
-mod dummyisland;
+mod dummy_island;
 
 fn main() {
     cartographer::main();
