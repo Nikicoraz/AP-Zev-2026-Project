@@ -7,7 +7,7 @@
 //! @Nikicoraz
 
 use clues::Clue;
-use islandtrait::island::{Island, IslandInit, IslandResponse, MoorResponse, RepairHullResponse};
+use islandtrait::island::{HistoryResponse, Island, IslandInit, IslandResponse, MoorResponse, RepairHullResponse};
 use rand::prelude::SliceRandom;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -246,36 +246,34 @@ impl Island for HaterIsland {
         self.current_round = round;
     }
 
-    fn repair_hull(&mut self, ship: ShipId) -> Option<RepairHullResponse> {
+    fn repair_hull(&mut self, ship: ShipId) -> RepairHullResponse {
         if !self.is_moored(ship) {
-            return None;
+            return RepairHullResponse::Refused;
         }
 
         if self.hated.contains(&ship) && self.rng.borrow_mut().next_u64() % 100 < 50 {
-            return Some(RepairHullResponse::Refused);
+            return RepairHullResponse::Refused;
         }
 
         let i_params = self.get_island_params(ship);
         if self.get_ship_wait_queue(ship).repair <= self.current_round {
             self.get_ship_wait_queue(ship).repair = self.current_round + i_params.repair_delay;
-            Some(RepairHullResponse::Accepted(i_params.hull_points_on_repair))
+            RepairHullResponse::Accepted(i_params.hull_points_on_repair)
         } else {
-            Some(RepairHullResponse::Wait(
-                self.current_round - self.get_ship_wait_queue(ship).repair,
-            ))
+            RepairHullResponse::Refused
         }
     }
 
-    fn ask_history(&self, ship: ShipId) -> Option<BTreeMap<ShipId, Vec<Round>>> {
+    fn ask_history(&mut self, ship: ShipId) -> HistoryResponse {
         if !self.is_moored(ship) {
-            return None;
+            return HistoryResponse::Refused;
         }
 
         if self.hated.contains(&ship) && self.rng.borrow_mut().next_u64() % 100 < 50 {
-            return None;
+            return HistoryResponse::Refused;
         }
 
-        Some(self.history.clone())
+        HistoryResponse::Accepted(self.history.clone())
     }
 }
 
@@ -334,17 +332,17 @@ mod tests {
 
         island.moor(HATED_1);
         // Repair hull
-        assert_eq!(island.repair_hull(HATED_1), Some(RepairHullResponse::Refused));
-        assert_eq!(island.repair_hull(HATED_1), Some(RepairHullResponse::Refused));
-        assert_eq!(island.repair_hull(HATED_1), Some(RepairHullResponse::Accepted(2)));
+        assert_eq!(island.repair_hull(HATED_1), RepairHullResponse::Refused);
+        assert_eq!(island.repair_hull(HATED_1), RepairHullResponse::Refused);
+        assert_eq!(island.repair_hull(HATED_1), RepairHullResponse::Accepted(2));
 
         // Ask history
         let mut history = BTreeMap::new();
         history.insert(HATED_1, vec![1]);
-        assert_eq!(island.ask_history(HATED_1), None);
-        assert_eq!(island.ask_history(HATED_1), None);
-        assert_eq!(island.ask_history(HATED_1), None);
-        assert_eq!(island.ask_history(HATED_1), Some(history));
+        assert_eq!(island.ask_history(HATED_1), HistoryResponse::Refused);
+        assert_eq!(island.ask_history(HATED_1), HistoryResponse::Refused);
+        assert_eq!(island.ask_history(HATED_1), HistoryResponse::Refused);
+        assert_eq!(island.ask_history(HATED_1), HistoryResponse::Accepted(history));
     }
 
     #[test]
@@ -412,17 +410,18 @@ mod tests {
         island.moor(ship_2);
 
         let history = island.ask_history(ship_1);
-        assert!(history.is_some());
+        match history {
+            HistoryResponse::Accepted(history) => {
+                assert_eq!(history.get(&ship_1).unwrap()[0], 1);
 
-        let history = history.expect("Checked in the assert");
+                // First and second moor of the second ship
+                assert_eq!(history.get(&ship_2).unwrap()[0], 1);
+                assert_eq!(history.get(&ship_2).unwrap()[1], 3);
 
-        assert_eq!(history.get(&ship_1).unwrap()[0], 1);
-
-        // First and second moor of the second ship
-        assert_eq!(history.get(&ship_2).unwrap()[0], 1);
-        assert_eq!(history.get(&ship_2).unwrap()[1], 3);
-
-        assert_eq!(history.get(&ship_3).unwrap()[0], 2);
+                assert_eq!(history.get(&ship_3).unwrap()[0], 2);
+            }
+            _ => panic!(),
+        }
     }
 
     #[test]
@@ -442,27 +441,21 @@ mod tests {
 
         assert_eq!(
             island.repair_hull(ship_1),
-            Some(RepairHullResponse::Accepted(
-                island.get_island_params(ship_1).hull_points_on_repair
-            ))
+            RepairHullResponse::Accepted(island.get_island_params(ship_1).hull_points_on_repair)
         );
 
         assert_eq!(
             island.repair_hull(LOVED),
-            Some(RepairHullResponse::Accepted(
-                island.get_island_params(LOVED).hull_points_on_repair
-            ))
+            RepairHullResponse::Accepted(island.get_island_params(LOVED).hull_points_on_repair)
         );
 
         // Island will sometimes refuse the hated ship
         assert_eq!(
             island.repair_hull(HATED_1),
-            Some(RepairHullResponse::Accepted(
-                island.get_island_params(HATED_1).hull_points_on_repair
-            ))
+            RepairHullResponse::Accepted(island.get_island_params(HATED_1).hull_points_on_repair)
         );
 
-        assert_eq!(island.repair_hull(HATED_1), Some(RepairHullResponse::Refused));
+        assert_eq!(island.repair_hull(HATED_1), RepairHullResponse::Refused);
     }
 
     #[test]
