@@ -6,7 +6,9 @@ making the fight for it.
  */
 use clues::Clue;
 use geometry::Cell;
-use islandtrait::island::{HistoryResponse, Island, IslandInit, IslandResponse, MoorResponse, RepairHullResponse};
+use islandtrait::island::{
+    HistoryResponse, Island, IslandInit, IslandResponse, MoorResponse, OptionalServiceResponse, RepairHullResponse,
+};
 use shared::{Params, Round, Seed, ShipId};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +16,8 @@ const K_NUMERATOR: u32 = 1;
 const K_DENOMINATOR: u32 = 2;
 const BERTH_NUMBER: usize = 6;
 const ASKING_INTERVAL: Round = 3;
+const REPAIR_INTERVAL: Round = 4;
+const REPAIR_AMOUNT: u32 = 1;
 
 struct ShipInfo {
     round_budget: u32,
@@ -21,10 +25,10 @@ struct ShipInfo {
     progress: usize,
     last_given: Option<Clue>,
     last_ask: Option<Round>,
+    last_repair: Option<Round>,
 }
 
-impl ShipInfo {
-}
+impl ShipInfo {}
 
 impl ShipInfo {
     fn new(round_budget: u32, clue_levels_len: usize) -> Self {
@@ -34,6 +38,7 @@ impl ShipInfo {
             progress: 0,
             last_given: None,
             last_ask: None,
+            last_repair: None,
         }
     }
 
@@ -53,6 +58,10 @@ impl ShipInfo {
     pub fn update_last_given(&mut self, clue: Clue) {
         self.last_given = Some(clue);
     }
+
+    pub fn update_last_repair(&mut self, value: Round) {
+        self.last_repair = Some(value);
+    }
 }
 
 pub struct BrawlIsland {
@@ -68,7 +77,7 @@ pub struct BrawlIsland {
     round_budget: u32,
     clue_levels: Vec<Clue>,
 
-    history: BTreeMap<ShipId, Vec<Round>>
+    history: BTreeMap<ShipId, Vec<Round>>,
 }
 
 impl BrawlIsland {
@@ -129,7 +138,7 @@ impl Island for BrawlIsland {
             current_round: 0,
             round_budget,
             clue_levels,
-            history: BTreeMap::new()
+            history: BTreeMap::new(),
         }
     }
 
@@ -143,10 +152,7 @@ impl Island for BrawlIsland {
                     ShipInfo::new(self.params.archipelago_radius, self.clue_levels.len()),
                 );
 
-                self.history.insert(
-                    ship,
-                    vec![self.current_round]
-                );
+                self.history.insert(ship, vec![self.current_round]);
             }
         } else {
             panic!("No more berths are available");
@@ -249,11 +255,30 @@ impl Island for BrawlIsland {
         }
     }
 
-    fn repair_hull(&mut self, _ship: ShipId) -> RepairHullResponse {
-        todo!()
+    fn repair_hull(&mut self, ship: ShipId) -> RepairHullResponse {
+        if !self.is_moored(ship) {
+            return OptionalServiceResponse::Refused;
+        }
+
+        if let Some(info) = self.moored_ships_info.get_mut(&ship) {
+            if let Some(last_repair) = info.last_repair {
+                let rounds_since_last_ask = self.current_round - last_repair;
+                if rounds_since_last_ask < REPAIR_INTERVAL {
+                    info.update_last_repair(self.current_round);
+                    return OptionalServiceResponse::Accepted(REPAIR_AMOUNT);
+                }
+
+                return OptionalServiceResponse::Refused;
+            }
+
+            info.update_last_repair(self.current_round);
+            return OptionalServiceResponse::Accepted(REPAIR_AMOUNT);
+        }
+
+        OptionalServiceResponse::Refused
     }
 
     fn ask_history(&mut self, _requester: ShipId) -> HistoryResponse {
-        todo!()
+        OptionalServiceResponse::Accepted(self.history.clone())
     }
 }
