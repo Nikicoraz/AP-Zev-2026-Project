@@ -28,8 +28,6 @@ struct ShipInfo {
     last_repair: Option<Round>,
 }
 
-impl ShipInfo {}
-
 impl ShipInfo {
     fn new(round_budget: u32, clue_levels_len: usize) -> Self {
         Self {
@@ -51,15 +49,15 @@ impl ShipInfo {
             .min((self.progress * self.clue_levels_len) / self.round_budget as usize)
     }
 
-    pub fn update_last_ask(&mut self, value: Round) {
+    fn update_last_ask(&mut self, value: Round) {
         self.last_ask = Some(value);
     }
 
-    pub fn update_last_given(&mut self, clue: Clue) {
+    fn update_last_given(&mut self, clue: Clue) {
         self.last_given = Some(clue);
     }
 
-    pub fn update_last_repair(&mut self, value: Round) {
+    fn update_last_repair(&mut self, value: Round) {
         self.last_repair = Some(value);
     }
 }
