@@ -24,9 +24,6 @@ struct ShipInfo {
 }
 
 impl ShipInfo {
-    pub fn update_last_ask(&mut self, value: Round) {
-        self.last_ask = Some(value);
-    }
 }
 
 impl ShipInfo {
@@ -47,6 +44,14 @@ impl ShipInfo {
     fn level(&self) -> usize {
         self.clue_levels_len
             .min((self.progress * self.clue_levels_len) / self.round_budget as usize)
+    }
+
+    pub fn update_last_ask(&mut self, value: Round) {
+        self.last_ask = Some(value);
+    }
+
+    pub fn update_last_given(&mut self, clue: Clue) {
+        self.last_given = Some(clue);
     }
 }
 
@@ -180,8 +185,10 @@ impl Island for BrawlIsland {
 
         if let Some(info) = self.moored_ships_info.get_mut(&ship) {
             let level = info.level();
+            let clue_to_give = self.clue_levels[level];
             info.update_last_ask(self.current_round);
-            IslandResponse::Respond(self.clue_levels[level])
+            info.update_last_given(clue_to_give);
+            IslandResponse::Respond(clue_to_give)
         } else {
             IslandResponse::Refused
         }
