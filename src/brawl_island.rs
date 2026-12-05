@@ -62,6 +62,8 @@ pub struct BrawlIsland {
 
     round_budget: u32,
     clue_levels: Vec<Clue>,
+
+    history: BTreeMap<ShipId, Vec<Round>>
 }
 
 impl BrawlIsland {
@@ -122,6 +124,7 @@ impl Island for BrawlIsland {
             current_round: 0,
             round_budget,
             clue_levels,
+            history: BTreeMap::new()
         }
     }
 
@@ -133,6 +136,11 @@ impl Island for BrawlIsland {
                 self.moored_ships_info.insert(
                     ship,
                     ShipInfo::new(self.params.archipelago_radius, self.clue_levels.len()),
+                );
+
+                self.history.insert(
+                    ship,
+                    vec![self.current_round]
                 );
             }
         } else {
@@ -226,6 +234,10 @@ impl Island for BrawlIsland {
         for ship in &self.moored_ships {
             if let Some(info) = self.moored_ships_info.get_mut(ship) {
                 info.increase_progress(self.moored_ships.len());
+            }
+
+            if let Some(history_entry) = self.history.get_mut(ship) {
+                history_entry.push(self.current_round);
             }
         }
     }
