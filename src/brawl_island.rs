@@ -24,6 +24,12 @@ struct ShipInfo {
 }
 
 impl ShipInfo {
+    pub fn update_last_ask(&mut self, value: Round) {
+        self.last_ask = Some(value);
+    }
+}
+
+impl ShipInfo {
     fn new(round_budget: u32, clue_levels_len: usize) -> Self {
         Self {
             round_budget,
@@ -156,17 +162,18 @@ impl Island for BrawlIsland {
             return IslandResponse::Refused;
         }
 
-        if let Some(info) = self.moored_ships_info.get(&ship) {
+        if !self.has_more_to_offer(ship) {
+            return IslandResponse::NothingMore;
+        }
+
+        if let Some(wait_time) = self.remaining_wait(ship) {
+            return IslandResponse::Wait(wait_time);
+        }
+
+        if let Some(info) = self.moored_ships_info.get_mut(&ship) {
             let level = info.level();
-            if self.has_more_to_offer(ship) {
-                if let Some(wait_time) = self.remaining_wait(ship) {
-                    IslandResponse::Wait(wait_time)
-                } else {
-                    IslandResponse::Respond(self.clue_levels[level])
-                }
-            } else {
-                IslandResponse::NothingMore
-            }
+            info.update_last_ask(self.current_round);
+            IslandResponse::Respond(self.clue_levels[level])
         } else {
             IslandResponse::Refused
         }
