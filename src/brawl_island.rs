@@ -49,6 +49,10 @@ impl ShipInfo {
             .min((self.progress * self.clue_levels_len) / self.round_budget as usize)
     }
 
+    fn threshold(&self, level: usize) -> usize {
+        (level * self.round_budget as usize).div_ceil(self.clue_levels_len)
+    }
+
     fn update_last_ask(&mut self, value: Round) {
         self.last_ask = Some(value);
     }
@@ -145,10 +149,8 @@ impl Island for BrawlIsland {
             self.moored_ships.insert(ship);
             // First time visiting the island
             if !self.moored_ships_info.contains_key(&ship) {
-                self.moored_ships_info.insert(
-                    ship,
-                    ShipInfo::new(self.params.archipelago_radius, self.clue_levels.len()),
-                );
+                self.moored_ships_info
+                    .insert(ship, ShipInfo::new(self.round_budget, self.clue_levels.len()));
 
                 self.history.insert(ship, vec![self.current_round]);
             }
@@ -189,7 +191,7 @@ impl Island for BrawlIsland {
 
         if let Some(info) = self.moored_ships_info.get_mut(&ship) {
             let level = info.level();
-            let clue_to_give = self.clue_levels[level];
+            let clue_to_give = self.clue_levels[level.saturating_sub(1)];
             info.update_last_ask(self.current_round);
             info.update_last_given(clue_to_give);
             IslandResponse::Respond(clue_to_give)
@@ -204,12 +206,22 @@ impl Island for BrawlIsland {
             return None;
         }
 
-        if let Some(info) = self.moored_ships_info.get(&ship)
-            && let Some(last_ask) = info.last_ask
-        {
-            let rounds_since_last_ask = self.current_round - last_ask;
-            if rounds_since_last_ask < ASKING_INTERVAL {
-                return Some(ASKING_INTERVAL - rounds_since_last_ask);
+        if let Some(info) = self.moored_ships_info.get(&ship) {
+            let mut wait: usize = 0;
+
+            if info.level() == 0 {
+                wait = info.threshold(1).saturating_sub(info.progress);
+            }
+
+            if let Some(last_ask) = info.last_ask {
+                let since = self.current_round - last_ask;
+                if since < ASKING_INTERVAL {
+                    wait = wait.max(ASKING_INTERVAL.saturating_sub(since) as usize);
+                }
+            }
+
+            if wait > 0 {
+                return u32::try_from(wait).ok();
             }
         }
 
@@ -261,7 +273,7 @@ impl Island for BrawlIsland {
         if let Some(info) = self.moored_ships_info.get_mut(&ship) {
             if let Some(last_repair) = info.last_repair {
                 let rounds_since_last_ask = self.current_round - last_repair;
-                if rounds_since_last_ask < REPAIR_INTERVAL {
+                if rounds_since_last_ask >= REPAIR_INTERVAL {
                     info.update_last_repair(self.current_round);
                     return OptionalServiceResponse::Accepted(REPAIR_AMOUNT);
                 }
