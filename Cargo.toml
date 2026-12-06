@@ -4,3 +4,14 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+geometry = { package = "ap-2026-common-code-geometry", git = "https://github.com/SharedCode-UniTn-AP-2026/Common_Code-AP_2026.git", branch = "conformance-feat-chart-ok" }
+shared = { package = "ap-2026-common-code-shared", git = "https://github.com/SharedCode-UniTn-AP-2026/Common_Code-AP_2026.git", branch = "conformance-feat-chart-ok" }
+wind = { package = "ap-2026-common-code-wind", git = "https://github.com/SharedCode-UniTn-AP-2026/Common_Code-AP_2026.git", branch = "conformance-feat-chart-ok" }
+clues = { package = "ap-2026-common-code-clues", git = "https://github.com/SharedCode-UniTn-AP-2026/Common_Code-AP_2026.git", branch = "conformance-feat-chart-ok" }
+conformance = { package = "ap-2026-common-code-conformance", git = "https://github.com/SharedCode-UniTn-AP-2026/Common_Code-AP_2026.git", branch = "conformance-feat-chart-ok" }
+messages = { package = "ap-2026-common-code-messages", git = "https://github.com/SharedCode-UniTn-AP-2026/Common_Code-AP_2026.git", branch = "conformance-feat-chart-ok" }
+islandtrait = { package = "ap-2026-common-code-islandtrait", git = "https://github.com/SharedCode-UniTn-AP-2026/Common_Code-AP_2026.git", branch = "conformance-feat-chart-ok" }
+rand = "0.10.4"
+macroquad = "0.4.16"
+conv = "0.3.3"
+num-integer = "0.1.47"
