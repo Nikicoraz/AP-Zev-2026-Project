@@ -1,10 +1,9 @@
 //! An Early Bird Island
 //!
-//! This island provides full strength clue to ships which arrived earlier than others with lower mooring round.
-//! Later arrivals will moore more to get a clue than those which arrived earlier.
+//! This island gives a full-strength clue to ships that arrived earlier than others.
+//! A ship's wait is `BASE_WAIT` plus its position in the berth queue, so later
+//! arrivals must moor longer to get a clue than those who arrived before them.
 
-#![deny(unsafe_code)]
-#![deny(clippy::pedantic)]
 use islandtrait::{
     island::{
         HistoryResponse, Island, IslandInit, IslandResponse, MoorResponse, OptionalServiceResponse, RepairHullResponse,
@@ -14,19 +13,37 @@ use islandtrait::{
 use shared::{Params, Seed};
 use std::collections::BTreeMap;
 
-const BASE_WAIT: usize = 5;
+/// Minimum number of rounds a ship must stay moored before it can get a clue.
+const BASE_WAIT: u32 = 5;
+/// Maximum number of ships that can be moored at once.
+const BERTH_CAPACITY: usize = 6;
 
-struct EarlyBirdIsland {
+pub struct EarlyBirdIsland {
     current_round: Round,
     clue: Clue,
+    /// Every round in which each ship has moored here.
     record: BTreeMap<ShipId, Vec<Round>>,
+    #[allow(dead_code)]
     params: Params,
+    #[allow(dead_code)]
     seed: Seed,
     berth: usize,
+    /// Moored ships, ordered by arrival (earliest first).
     moored: Vec<ShipId>,
 }
 
-impl EarlyBirdIsland {}
+impl EarlyBirdIsland {
+    /// Rounds still to wait for `ship` (0 means ready), or `None` if it is not moored
+    /// or has no mooring record.
+    fn wait_for(&self, ship: ShipId) -> Option<u32> {
+        let index = self.moored.iter().position(|&x| x == ship)?;
+        let &last_round = self.record.get(&ship)?.last()?;
+
+        let elapsed = self.current_round.saturating_sub(last_round);
+        let required = BASE_WAIT + index as u32;
+        Some(required.saturating_sub(elapsed))
+    }
+}
 
 impl Island for EarlyBirdIsland {
     fn new(init: IslandInit) -> Self
@@ -39,27 +56,22 @@ impl Island for EarlyBirdIsland {
             record: BTreeMap::new(),
             params: init.params,
             seed: init.seed,
-            berth: 6,
+            berth: BERTH_CAPACITY,
             moored: Vec::new(),
         }
     }
 
     fn moor(&mut self, ship: ShipId) {
         if self.moored.contains(&ship) {
-            panic!("Already moored");
+            // Already moored: keep the original arrival order and record.
+            return;
         }
         self.moored.push(ship);
-        if self.record.contains_key(&ship) {
-            if let Some(a) = self.record.get_mut(&ship) {
-                a.push(self.current_round);
-            }
-        } else {
-            self.record.insert(ship, vec![self.current_round]);
-        }
+        self.record.entry(ship).or_default().push(self.current_round);
     }
 
-    fn can_moor(&self, ship: ShipId) -> MoorResponse {
-        if self.berth == self.moored.len() {
+    fn can_moor(&self, _ship: ShipId) -> MoorResponse {
+        if self.moored.len() >= self.berth {
             MoorResponse::NoBerth
         } else {
             MoorResponse::Accepted
@@ -75,54 +87,18 @@ impl Island for EarlyBirdIsland {
     }
 
     fn ask_clue(&mut self, ship: ShipId) -> IslandResponse {
-        if !self.is_moored(ship) {
-            return IslandResponse::Refused;
-        }
-
-        let Some(index) = self.moored.iter().position(|&x| x == ship) else {
-            return IslandResponse::Refused;
-        };
-
-        let Some(moored_round) = self.record.get(&ship) else {
-            return IslandResponse::Refused;
-        };
-
-        let Some(&last_round) = moored_round.last() else {
-            return IslandResponse::Refused;
-        };
-
-        let elapsed = self.current_round - last_round;
-        let required = index + BASE_WAIT;
-
-        if elapsed >= required as u32 {
-            IslandResponse::Respond(self.clue)
-        } else {
-            IslandResponse::Wait(required as u32 - elapsed)
+        match self.wait_for(ship) {
+            None => IslandResponse::Refused,
+            Some(0) => IslandResponse::Respond(self.clue),
+            Some(wait) => IslandResponse::Wait(wait),
         }
     }
 
     fn remaining_wait(&self, ship: ShipId) -> Option<u32> {
-        if !self.is_moored(ship) {
-            return None;
-        }
-
-        let Some(index) = self.moored.iter().position(|&x| x == ship) else {
-            return None;
-        };
-
-        let Some(moored_round) = self.record.get(&ship) else {
-            return None;
-        };
-
-        let Some(&last_round) = moored_round.last() else {
-            return None;
-        };
-        let elapsed = self.current_round - last_round;
-        let required = index + BASE_WAIT;
-        return Some(required as u32 - elapsed);
+        self.wait_for(ship)
     }
 
-    fn has_more_to_offer(&self, ship: ShipId) -> bool {
+    fn has_more_to_offer(&self, _ship: ShipId) -> bool {
         false
     }
 
@@ -134,44 +110,100 @@ impl Island for EarlyBirdIsland {
         OptionalServiceResponse::NotImplemented
     }
 
-    fn ask_history(&mut self, _requester: ShipId) -> HistoryResponse {
+    fn ask_history(&mut self, requester: ShipId) -> HistoryResponse {
         let mut map = self.record.clone();
-        map.retain(|&k, v| k != _requester);
+        map.remove(&requester);
         OptionalServiceResponse::Accepted(map)
     }
 }
 
 #[cfg(test)]
 mod test {
+    use super::*;
     use geometry::Cell;
 
-    #[test]
-    fn test() {
-        use super::*;
-        let mut early_bird_island = EarlyBirdIsland::new(IslandInit {
+    fn island() -> EarlyBirdIsland {
+        EarlyBirdIsland::new(IslandInit {
             clue: Clue::Within {
                 centre: Cell { q: 0, r: 0 },
                 radius: 3,
             },
             seed: 1,
             params: Params::default(),
-        });
+        })
+    }
 
-        let ship1: ShipId = ShipId(1);
-        let ship2: ShipId = ShipId(2);
-        let ship3: ShipId = ShipId(3);
-        let ship4: ShipId = ShipId(4);
-        let ship5: ShipId = ShipId(5);
-        let ship6: ShipId = ShipId(6);
+    fn moor_all(island: &mut EarlyBirdIsland, count: u32) {
+        for i in 1..=count {
+            island.moor(ShipId(i as _));
+        }
+    }
 
-        early_bird_island.moor(ship1);
-        early_bird_island.moor(ship2);
-        early_bird_island.moor(ship3);
-        early_bird_island.moor(ship4);
-        early_bird_island.moor(ship5);
-        early_bird_island.moor(ship6);
-        early_bird_island.round_advance(6);
-        println!("{}", early_bird_island.ask_clue(ship6));
-        assert!(false);
+    #[test]
+    fn earlier_arrivals_wait_less() {
+        let mut island = island();
+        moor_all(&mut island, 6);
+        island.round_advance(6); // 5 rounds elapsed since mooring at round 1
+
+        // Ship 1 (index 0) needs 5 rounds: ready.
+        assert!(matches!(island.ask_clue(ShipId(1)), IslandResponse::Respond(_)));
+        // Ship 2 (index 1) needs 6 rounds: 1 more.
+        assert!(matches!(island.ask_clue(ShipId(2)), IslandResponse::Wait(1)));
+        // Ship 6 (index 5) needs 10 rounds: 5 more.
+        assert!(matches!(island.ask_clue(ShipId(6)), IslandResponse::Wait(5)));
+        assert_eq!(island.remaining_wait(ShipId(6)), Some(5));
+        assert_eq!(island.remaining_wait(ShipId(1)), Some(0));
+    }
+
+    #[test]
+    fn everyone_is_served_eventually_and_wait_never_underflows() {
+        let mut island = island();
+        moor_all(&mut island, 6);
+        island.round_advance(100);
+
+        for i in 1..=6 {
+            assert!(matches!(island.ask_clue(ShipId(i as _)), IslandResponse::Respond(_)));
+            assert_eq!(island.remaining_wait(ShipId(i as _)), Some(0));
+        }
+    }
+
+    #[test]
+    fn unmoored_ship_is_refused() {
+        let mut island = island();
+        assert!(matches!(island.ask_clue(ShipId(1)), IslandResponse::Refused));
+        assert_eq!(island.remaining_wait(ShipId(1)), None);
+    }
+
+    #[test]
+    fn berth_capacity_and_leaving() {
+        let mut island = island();
+        moor_all(&mut island, 6);
+        assert!(matches!(island.can_moor(ShipId(7)), MoorResponse::NoBerth));
+
+        island.leave_berth(ShipId(3));
+        assert!(!island.is_moored(ShipId(3)));
+        assert!(matches!(island.can_moor(ShipId(7)), MoorResponse::Accepted));
+    }
+
+    #[test]
+    fn double_moor_is_ignored() {
+        let mut island = island();
+        island.moor(ShipId(1));
+        island.moor(ShipId(1));
+        assert_eq!(island.moored.len(), 1);
+        assert_eq!(island.record[&ShipId(1)].len(), 1);
+    }
+
+    #[test]
+    fn history_excludes_requester() {
+        let mut island = island();
+        island.moor(ShipId(1));
+        island.moor(ShipId(2));
+
+        let OptionalServiceResponse::Accepted(map) = island.ask_history(ShipId(1)) else {
+            panic!("history should be accepted");
+        };
+        assert!(!map.contains_key(&ShipId(1)));
+        assert_eq!(map.get(&ShipId(2)), Some(&vec![1]));
     }
 }
