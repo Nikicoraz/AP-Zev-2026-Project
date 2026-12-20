@@ -14,10 +14,13 @@ use shared::{Params, Seed};
 use std::collections::BTreeMap;
 
 /// Minimum number of rounds a ship must stay moored before it can get a clue.
+#[allow(dead_code)]
 const BASE_WAIT: u32 = 5;
 /// Maximum number of ships that can be moored at once.
+#[allow(dead_code)]
 const BERTH_CAPACITY: usize = 6;
 
+#[allow(dead_code)]
 pub struct EarlyBirdIsland {
     current_round: Round,
     clue: Clue,
@@ -35,12 +38,15 @@ pub struct EarlyBirdIsland {
 impl EarlyBirdIsland {
     /// Rounds still to wait for `ship` (0 means ready), or `None` if it is not moored
     /// or has no mooring record.
+    #[allow(dead_code)]
     fn wait_for(&self, ship: ShipId) -> Option<u32> {
         let index = self.moored.iter().position(|&x| x == ship)?;
         let &last_round = self.record.get(&ship)?.last()?;
 
         let elapsed = self.current_round.saturating_sub(last_round);
-        let required = BASE_WAIT + index as u32;
+        // let required = BASE_WAIT + index as u32;
+        let required = BASE_WAIT.saturating_add(u32::try_from(index).unwrap_or_default());
+        // let required = BASE_WAIT.saturating_add(u32::try_from(index));
         Some(required.saturating_sub(elapsed))
     }
 }
@@ -135,7 +141,7 @@ mod test {
 
     fn moor_all(island: &mut EarlyBirdIsland, count: u32) {
         for i in 1..=count {
-            island.moor(ShipId(i as _));
+            island.moor(ShipId(i.try_into().unwrap_or_default()));
         }
     }
 
@@ -162,8 +168,11 @@ mod test {
         island.round_advance(100);
 
         for i in 1..=6 {
-            assert!(matches!(island.ask_clue(ShipId(i as _)), IslandResponse::Respond(_)));
-            assert_eq!(island.remaining_wait(ShipId(i as _)), Some(0));
+            assert!(matches!(
+                island.ask_clue(ShipId(i.try_into().unwrap_or_default())),
+                IslandResponse::Respond(_)
+            ));
+            assert_eq!(island.remaining_wait(ShipId(i.try_into().unwrap_or_default())), Some(0));
         }
     }
 
