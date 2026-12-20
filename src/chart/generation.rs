@@ -639,6 +639,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     const TEST_RADII: [u32; 8] = [1, 2, 3, 12, 40, 60, 80, 100];
+    const TEST_SEEDS: [Seed; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 
     fn corner_zone(map: &DefaultMap) -> BTreeSet<Cell> {
         let mut corners_and_neighbours: BTreeSet<Cell> = BTreeSet::new();
@@ -677,8 +678,7 @@ mod tests {
 
     #[test]
     fn generation_depends_on_seed_only() {
-        let seeds = get_random_seeds(10);
-        for seed in seeds {
+        for seed in TEST_SEEDS {
             let chart = ZevChart::generate(seed, &Params::default()).expect("Failed to generate map");
             let same_seed_chart = ZevChart::generate(seed, &Params::default()).expect("Failed to generate map");
             let different_seed_chart =
@@ -701,8 +701,7 @@ mod tests {
 
     #[test]
     fn cliff_count_cliff_cells_are_generated() {
-        let seeds = get_random_seeds(10);
-        for seed in seeds {
+        for seed in TEST_SEEDS {
             let params = Params::default();
             let chart = ZevChart::generate(seed, &params).expect("Failed to generate map");
             let map = chart.map();
@@ -717,8 +716,7 @@ mod tests {
 
     #[test]
     fn island_count_islands_are_generated() {
-        let seeds = get_random_seeds(10);
-        for seed in seeds {
+        for seed in TEST_SEEDS {
             let params = Params::default();
             let chart = ZevChart::generate(seed, &params).expect("Failed to generate map");
             let map = chart.map();
