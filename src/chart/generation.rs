@@ -682,7 +682,7 @@ mod tests {
             let chart = ZevChart::generate(seed, &Params::default()).expect("Failed to generate map");
             let same_seed_chart = ZevChart::generate(seed, &Params::default()).expect("Failed to generate map");
             let different_seed_chart =
-                ZevChart::generate(rand::random(), &Params::default()).expect("Failed to generate map");
+                ZevChart::generate(seed + 1, &Params::default()).expect("Failed to generate map");
 
             let map = chart.map();
             let same_seed_map = same_seed_chart.map();
