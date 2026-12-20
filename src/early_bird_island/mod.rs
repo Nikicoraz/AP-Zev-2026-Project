@@ -10,26 +10,18 @@ use islandtrait::{
     },
     types::{Clue, Round, ShipId},
 };
-use shared::{Params, Seed};
 use std::collections::BTreeMap;
 
 /// Minimum number of rounds a ship must stay moored before it can get a clue.
-#[allow(dead_code)]
 const BASE_WAIT: u32 = 5;
 /// Maximum number of ships that can be moored at once.
-#[allow(dead_code)]
 const BERTH_CAPACITY: usize = 6;
 
-#[allow(dead_code)]
 pub struct EarlyBirdIsland {
     current_round: Round,
     clue: Clue,
     /// Every round in which each ship has moored here.
     record: BTreeMap<ShipId, Vec<Round>>,
-    #[allow(dead_code)]
-    params: Params,
-    #[allow(dead_code)]
-    seed: Seed,
     berth: usize,
     /// Moored ships, ordered by arrival (earliest first).
     moored: Vec<ShipId>,
@@ -60,8 +52,6 @@ impl Island for EarlyBirdIsland {
             current_round: 1,
             clue: init.clue,
             record: BTreeMap::new(),
-            params: init.params,
-            seed: init.seed,
             berth: BERTH_CAPACITY,
             moored: Vec::new(),
         }
@@ -127,6 +117,7 @@ impl Island for EarlyBirdIsland {
 mod test {
     use super::*;
     use geometry::Cell;
+    use shared::Params;
 
     fn island() -> EarlyBirdIsland {
         EarlyBirdIsland::new(IslandInit {
