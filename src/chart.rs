@@ -1,13 +1,19 @@
 mod generation;
-use generation::{create_islands, generate_cliffs, generate_islands, generate_rocks, plain_water_map, check_connected_water, choose_treasure};
 
-use conformance::chart::{Action, Chart, GenErrItem, GenError, Outcome, Rejection, Report, ShipView, SpectatorView};
-use geometry::{Cell, DefaultMap, Map, Terrain};
-use islandtrait::island::{Island, IslandInit};
-use num_integer::Roots;
+use clues::Clue;
+use conformance::{Chart, GenErrItem, GenError};
+use generation::{
+    check_connected_water, choose_treasure, create_islands, generate_cliffs, generate_islands, generate_rocks,
+    plain_water_map,
+};
+
+use geometry::{Cell, DefaultMap, Map};
+use islandtrait::island::Island;
+use messages::harness_prelude::{Action, Outcome};
+use rand::SeedableRng;
 use rand::rngs::StdRng;
-use rand::{RngExt, SeedableRng};
 use shared::{Params, Round, Seed, ShipId};
+use views::{Rejection, Report, ShipView, SpectatorView};
 
 pub struct ZevChart {
     map: DefaultMap,
@@ -37,7 +43,9 @@ impl Chart for ZevChart {
         let chosen_treasure = choose_treasure(&mut rng, &current);
 
         if chosen_treasure.is_none() {
-            return Err(GenError::CantPlace{ item: GenErrItem::Treasure });
+            return Err(GenError::CantPlace {
+                item: GenErrItem::Treasure,
+            });
         }
 
         let treasure_cell = chosen_treasure.unwrap();
@@ -51,15 +59,11 @@ impl Chart for ZevChart {
         })
     }
 
-    fn validate(
-        &self,
-        ship: ShipId,
-        action: &Action,
-    ) -> Result<Self::ValidatedAction, Rejection> {
+    fn validate(&self, ship: ShipId, action: &Action) -> Result<Self::ValidatedAction, Rejection> {
         todo!()
     }
 
-    fn apply(&mut self, action: Self::ValidatedAction) -> Vec<Report> {
+    fn apply(&mut self, action: Self::ValidatedAction) {
         todo!()
     }
 
@@ -83,7 +87,8 @@ impl Chart for ZevChart {
         todo!()
     }
 
-    fn map(&self) -> &DefaultMap {
+    fn map(&self) -> &impl Map {
+        // Make the compiler shut up as todo!() does not work in this instance
         &self.map
     }
 
@@ -94,5 +99,12 @@ impl Chart for ZevChart {
     fn round(&self) -> Round {
         todo!()
     }
-}
 
+    fn is_sunken(&self, ship_id: ShipId) -> bool {
+        todo!()
+    }
+
+    fn learn(&mut self, to: ShipId, clues: &[Clue]) {
+        todo!()
+    }
+}

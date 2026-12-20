@@ -1,14 +1,14 @@
-use std::cmp::Ordering;
-use conformance::chart::{GenErrItem, GenError};
+use crate::dummy_island::DummyIsland;
+use clues::{Axis, Bound, Clue};
+use conformance::{GenErrItem, GenError};
 use geometry::{Cell, DefaultMap, Map, Terrain};
+use islandtrait::island::{Island, IslandInit};
+use num_integer::Roots;
 use rand::RngExt;
 use rand::prelude::StdRng;
 use shared::{IslandId, Params, Seed};
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
-use clues::{Axis, Bound, Clue};
-use islandtrait::island::{Island, IslandInit};
-use num_integer::Roots;
-use crate::dummy_island::DummyIsland;
 
 const POOL_SIZE: usize = 256;
 const POOL_ATTEMPTS_PER_CLUE: usize = 4;
@@ -24,7 +24,6 @@ struct ClueGenInfo<'a> {
     min_keep: usize,
 }
 
-
 pub fn plain_water_map(radius: u32) -> Result<DefaultMap, GenError> {
     let mut map_cells: BTreeMap<Cell, Terrain> = BTreeMap::new();
     Cell { q: 0, r: 0 }.disc(radius).for_each(|cell| {
@@ -34,7 +33,6 @@ pub fn plain_water_map(radius: u32) -> Result<DefaultMap, GenError> {
     if let Ok(clear_map) = DefaultMap::try_new(radius, map_cells) {
         Ok(clear_map)
     } else {
-        // TODO: Change the implementation of this function so that it can't file since there is no appropriate Error
         Err(GenError::CantPlace {
             item: GenErrItem::Island,
         })
@@ -195,8 +193,7 @@ fn legal_treasure_placements(map: &DefaultMap) -> impl Iterator<Item = Cell> {
     for_each_cell_and_neighbour(map.corners().into_iter(), map, &mut insert_into_illegal);
 
     // No land or land neighbours
-    let land_cells =
-        cells(map).filter(|cell| matches!(map.terrain(*cell), Some(Terrain::Island(_) | Terrain::Cliff)));
+    let land_cells = cells(map).filter(|cell| matches!(map.terrain(*cell), Some(Terrain::Island(_) | Terrain::Cliff)));
     for_each_cell_and_neighbour(land_cells, map, &mut insert_into_illegal);
 
     // No rocks
@@ -220,7 +217,7 @@ where
     });
 }
 
-fn cells(map: &DefaultMap) -> impl Iterator<Item = Cell> {
+fn cells(map: &impl Map) -> impl Iterator<Item = Cell> {
     Cell { q: 0, r: 0 }.disc(map.radius())
 }
 
@@ -361,7 +358,7 @@ fn pick_clue(cgi: &ClueGenInfo<'_>, pool: &[Clue], candidates: &[Cell], steps_le
         .collect();
 
     // Sort the clues by how much they get close to the target.
-    ranked.sort_by_key(|&(error, _)| error);
+    ranked.sort_by_key(|entry| entry.0);
 
     // We look inside the ranking choosing the first clue that is not "overpowered".
     ranked
@@ -378,16 +375,22 @@ fn target_kept(n: usize, steps_left: u8) -> usize {
     }
 
     // Otherwise we want to find the number ratio such that n / (ratio^(steps_left - 1)) is about RESIDUE.
+    // We pick RESIDUE to be 2 because we want to leave just two cells before the final clue that will rule out
+    // the one not containing the treasure, but this can be changed if needed.
     // In other words, we want to find the number such that, if we were to divide the number of cells n by it
     // (steps_left - 1) times, then we would get RESIDUE cells.
     // Such number is the (steps_left - 1)-root of (n / RESIDUE).
     let root = (n / RESIDUE).nth_root(u32::from(steps_left - 1)).max(1);
+
+    // Then we divide n by the calculated root so we know how many remaining cells we should aim for,
+    // since we return the amount of cells to be left out by the clue (ideally), we clamp the result
+    // between RESIDUE and n - 1 so that the clue rules out at least one candidate and leaves at least RESIDUE
     (n / root).clamp(RESIDUE, n.saturating_sub(1))
 }
 
 // This function return whether a clue, taken by itself and itself only, is too powerful and culls too many cells at once.
 // This is not strictly needed and is more of a game design choice.
-// This can be totally bypassed by changing the min_keep field to 0.
+// This can be totally bypassed by changing the min_keep field of the ClueGenInfo struct to 0.
 fn is_individually_weak(cgi: &ClueGenInfo<'_>, clue: &Clue) -> bool {
     cgi.water
         .iter()
@@ -399,7 +402,7 @@ fn is_individually_weak(cgi: &ClueGenInfo<'_>, clue: &Clue) -> bool {
 
 // This function generates a POOL_SIZE long pool of valid clues.
 // The clues in the pool are valid in the sense that they do not cull the treasure cell.
-// What this function does not consider is how good each clue in the pool, that task is left
+// What this function does not consider is how good each clue in the pool is, that task is left
 // for the `pick_clue` function.
 fn clue_pool(rng: &mut StdRng, cgi: &ClueGenInfo<'_>, candidates: &[Cell]) -> Vec<Clue> {
     // Decoys are the remaining non-treasure candidates. Created clues are such
@@ -466,7 +469,7 @@ fn sample_excluding(rng: &mut StdRng, cgi: &ClueGenInfo<'_>, decoy: Cell) -> Opt
                 return None;
             }
 
-            let room = to_decoy - 1 - to_treasure;
+            let room = (to_decoy - to_treasure) - 1;
             Some(Clue::Within {
                 centre,
                 radius: to_treasure + rng.random_range(0..=room),
@@ -482,7 +485,7 @@ fn sample_excluding(rng: &mut StdRng, cgi: &ClueGenInfo<'_>, decoy: Cell) -> Opt
                 return None;
             }
 
-            let room = to_treasure - 1 - to_decoy;
+            let room = (to_treasure - to_decoy) - 1;
             Some(Clue::Beyond {
                 centre,
                 radius: to_treasure - 1 - rng.random_range(0..=room),
@@ -502,12 +505,12 @@ fn sample_excluding(rng: &mut StdRng, cgi: &ClueGenInfo<'_>, decoy: Cell) -> Opt
                 return None;
             }
 
-            let slack = rng.random_range(0..=(gap - 1));
+            let room = rng.random_range(0..=(gap - 1));
             // Chose which half to keep based on the relation between treasure and decoy positions.
             let bound = if at_decoy < at_treasure {
-                Bound::AtLeast(at_treasure.saturating_sub(slack))
+                Bound::AtLeast(at_treasure.saturating_sub(room))
             } else {
-                Bound::AtMost(at_treasure.saturating_add(slack))
+                Bound::AtMost(at_treasure.saturating_add(room))
             };
 
             Some(Clue::HalfPlane {
@@ -546,8 +549,9 @@ fn try_build(rng: &mut StdRng, cgi: &ClueGenInfo<'_>, clue_count: u8) -> Option<
     let mut candidates = cgi.water.to_vec();
     let mut clues = Vec::new();
 
-    for steps_left in (1..=clue_count).rev() {
+    for clue_i in 0..clue_count {
         let pool = clue_pool(rng, cgi, &candidates);
+        let steps_left = clue_count - clue_i;
         let clue = pick_clue(cgi, &pool, &candidates, steps_left)?;
         candidates.retain(|c| clue.holds(*c));
         clues.push(clue);
@@ -577,15 +581,14 @@ fn create_clues(rng: &mut StdRng, clue_count: u8, map: &DefaultMap, treasure: Ce
         return Err(GenError::Unsolvable);
     }
 
-    // TODO: Check whether it is possible to avoid returning an Unsolvable GenError here
-    let radius = i32::try_from(map.radius())
-        .map_err(|_| GenError::Unsolvable)?;
-    let water: Vec<Cell> = map.water_cells().collect();
+    let radius = i32::try_from(map.radius()).map_err(|_| GenError::Unsolvable)?;
+    let water: Vec<Cell> = legal_treasure_placements(map).collect();
 
     let cgi = ClueGenInfo {
         water: &water,
         treasure,
         radius,
+        // We want each clue to be somewhat decent
         min_keep: water.len() / ((2 * clue_count) as usize),
     };
 
@@ -621,7 +624,7 @@ pub fn create_islands(
                 seed,
                 params: *params,
             }))),
-            _ => {},
+            _ => {}
         }
     }
 
@@ -631,9 +634,9 @@ pub fn create_islands(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
-    use conformance::chart::Chart;
     use crate::chart::ZevChart;
+    use conformance::Chart;
+    use std::collections::BTreeSet;
 
     const TEST_RADII: [u32; 8] = [1, 2, 3, 12, 40, 60, 80, 100];
 
@@ -678,15 +681,15 @@ mod tests {
         for seed in seeds {
             let chart = ZevChart::generate(seed, &Params::default()).expect("Failed to generate map");
             let same_seed_chart = ZevChart::generate(seed, &Params::default()).expect("Failed to generate map");
-            let different_seed_chart = ZevChart::generate(rand::random(), &Params::default()).expect("Failed to generate map");
+            let different_seed_chart =
+                ZevChart::generate(rand::random(), &Params::default()).expect("Failed to generate map");
 
             let map = chart.map();
             let same_seed_map = same_seed_chart.map();
             let different_seed_map = different_seed_chart.map();
 
             let terrains_map: Vec<_> = cells(map).map(|c| map.terrain(c)).collect();
-            let terrains_same_seed_map: Vec<_> =
-                cells(same_seed_map).map(|c| same_seed_map.terrain(c)).collect();
+            let terrains_same_seed_map: Vec<_> = cells(same_seed_map).map(|c| same_seed_map.terrain(c)).collect();
             let terrains_different_seed_map: Vec<_> = cells(different_seed_map)
                 .map(|c| different_seed_map.terrain(c))
                 .collect();
@@ -721,26 +724,14 @@ mod tests {
             let map = chart.map();
 
             let mut generated_island_ids: BTreeSet<IslandId> = BTreeSet::new();
-            cells(map)
-                .map(|cell| map.terrain(cell))
-                .for_each(|cell_terrain| {
-                    if let Some(Terrain::Island(x)) = cell_terrain {
-                        generated_island_ids.insert(x);
-                    }
-                });
+            cells(map).map(|cell| map.terrain(cell)).for_each(|cell_terrain| {
+                if let Some(Terrain::Island(x)) = cell_terrain {
+                    generated_island_ids.insert(x);
+                }
+            });
             let generated_islands_count = generated_island_ids.len();
 
             assert_eq!(generated_islands_count, params.island_count as usize);
         }
     }
-
-    // let corner_zone = corner_zone(&map);
-    // let islands_cells = all_cells_matching(&map, |cell| matches!(map.terrain(*cell), Some(Terrain::Island(_))));
-    // for cell in Chart::legal_cliff_placements(&map) {
-    //     let cell_terrain = map.terrain(cell).expect("Legal cliff placement lies outside of map bounds");
-    //     assert_eq!(cell_terrain, Terrain::Clear);
-    //     assert!(!corner_zone.contains(&cell));
-    //     assert!(!islands_cells.contains(&cell));
-    //     assert!(!islands_cells.iter().any(|i| i.neighbours().contains(&cell)));
-    // }
 }
