@@ -2,6 +2,6 @@
 #![deny(clippy::pedantic)]
 pub mod early_bird_island;
 
-fn main() {
-    println!("Hello, world!");
-}
+pub mod hater_island;
+
+fn main() {}
