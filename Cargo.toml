@@ -14,3 +14,4 @@ islandtrait = { package = "ap-2026-common-code-islandtrait", git = "https://gith
 views = { package = "ap-2026-common-code-views", git = "https://github.com/SharedCode-UniTn-AP-2026/Common_Code-AP_2026.git", branch = "conformance-feat-chart-ok" }
 rand = "0.10.4"
 num-integer = "0.1.47"
+blake3 = "1"

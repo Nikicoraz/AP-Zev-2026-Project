@@ -22,6 +22,7 @@ pub struct ZevChart {
     outcome: Option<Outcome>,
     params: Params,
     round: Round,
+    weather_seed: Seed,
 }
 
 impl Chart for ZevChart {
@@ -55,6 +56,12 @@ impl Chart for ZevChart {
 
         let islands = create_islands(&mut rng, params.island_count, &current, treasure_cell, seed, params)?;
 
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(&seed.to_le_bytes());
+        let mut out = [0u8; 8];
+        out.copy_from_slice(&hasher.finalize().as_bytes()[..8]);
+        let weather_seed = u64::from_le_bytes(out);
+
         Ok(Self {
             map: current,
             treasure_cell,
@@ -62,6 +69,7 @@ impl Chart for ZevChart {
             outcome: None,
             params: params.clone(),
             round: 1,
+            weather_seed,
         })
     }
 
@@ -99,7 +107,7 @@ impl Chart for ZevChart {
     }
 
     fn weather_seed(&self) -> Seed {
-        todo!()
+        self.weather_seed.clone()
     }
 
     fn round(&self) -> Round {
