@@ -21,6 +21,7 @@ pub struct ZevChart {
     islands: Vec<Box<dyn Island>>,
     outcome: Option<Outcome>,
     params: Params,
+    round: Round,
 }
 
 impl Chart for ZevChart {
@@ -60,6 +61,7 @@ impl Chart for ZevChart {
             islands,
             outcome: None,
             params: params.clone(),
+            round: 1,
         })
     }
 
@@ -101,7 +103,7 @@ impl Chart for ZevChart {
     }
 
     fn round(&self) -> Round {
-        todo!()
+        self.round.clone()
     }
 
     fn is_sunken(&self, ship_id: ShipId) -> bool {
