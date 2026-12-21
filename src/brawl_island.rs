@@ -55,10 +55,6 @@ impl ShipInfo {
             .min(self.clue_levels_len.saturating_sub(1))
     }
 
-    fn threshold(&self, level: usize) -> usize {
-        (level * self.round_budget as usize).div_ceil(self.clue_levels_len)
-    }
-
     fn update_last_ask(&mut self, value: Round) {
         self.last_ask = Some(value);
     }
@@ -74,8 +70,8 @@ impl ShipInfo {
 
 pub struct BrawlIsland {
     clue: Clue,
-    seed: Seed,
-    params: Params,
+    _seed: Seed,
+    _params: Params,
 
     current_round: Round,
 
@@ -154,8 +150,8 @@ impl Island for BrawlIsland {
 
         Self {
             clue: init.clue,
-            seed: init.seed,
-            params,
+            _seed: init.seed,
+            _params: params,
             moored_ships: BTreeSet::new(),
             moored_ships_info: BTreeMap::new(),
             current_round: 0,
@@ -307,8 +303,6 @@ impl Island for BrawlIsland {
 mod tests {
     use super::*;
     use clues::{Axis, Bound};
-    use rand::rngs::StdRng;
-    use rand::{RngExt, SeedableRng};
 
     fn all_clues() -> Vec<Clue> {
         vec![
@@ -369,7 +363,7 @@ mod tests {
         let island_init = IslandInit {
             clue: all_clues()[0],
             seed: 1738,
-            params: Params::default()
+            params: Params::default(),
         };
 
         let mut island = BrawlIsland::new(island_init);
