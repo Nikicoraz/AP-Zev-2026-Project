@@ -19,6 +19,7 @@ pub struct ZevChart {
     map: DefaultMap,
     treasure_cell: Cell,
     islands: Vec<Box<dyn Island>>,
+    outcome: Option<Outcome>,
 }
 
 impl Chart for ZevChart {
@@ -56,6 +57,7 @@ impl Chart for ZevChart {
             map: current,
             treasure_cell,
             islands,
+            outcome: None,
         })
     }
 
@@ -80,7 +82,7 @@ impl Chart for ZevChart {
     }
 
     fn outcome(&self) -> Option<Outcome> {
-        todo!()
+        self.outcome.clone()
     }
 
     fn params(&self) -> Params {
