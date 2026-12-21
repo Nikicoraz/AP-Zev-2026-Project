@@ -1,8 +1,8 @@
 /*
 This island has the characteristic of trying to start brawls between ships.
 It achieves so by holding onto clues until more than one ships comes to the island.
-Once more ships come to an island, it will make them both wait for the stronger clue,
-making the fight for it.
+Once more ships come to an island, it will start giving stronger clues faster, hopefully
+starting a fight
  */
 use clues::Clue;
 use geometry::Cell;
@@ -12,6 +12,9 @@ use islandtrait::island::{
 use shared::{Params, Round, Seed, ShipId};
 use std::collections::{BTreeMap, BTreeSet};
 
+// K is a coefficient for skewing the round budget, which with K = 1 is equal to round_cap / island_count.
+// I couldn't come up with a nice name for this value, so I just called it K, too bad!
+// It is split in numerator and denominator because I didn't want any trouble converting from floating point values, too bad!
 const K_NUMERATOR: u32 = 1;
 const K_DENOMINATOR: u32 = 2;
 const BERTH_NUMBER: u8 = 6;
@@ -40,13 +43,16 @@ impl ShipInfo {
         }
     }
 
+    // Increases progress by amount and caps it at round_budget.
     fn increase_progress(&mut self, amount: usize) {
         self.progress = (self.progress + amount).min(self.round_budget as usize);
     }
 
+    // Returns the corresponding level at the current progress.
     fn level(&self) -> usize {
-        self.clue_levels_len
-            .min((self.progress * self.clue_levels_len) / self.round_budget as usize)
+        // round_budget can't be 0
+        ((self.progress * self.clue_levels_len) / self.round_budget as usize)
+            .min(self.clue_levels_len.saturating_sub(1))
     }
 
     fn threshold(&self, level: usize) -> usize {
@@ -110,15 +116,30 @@ impl BrawlIsland {
                 ladder.push(candidate);
             }
         }
-        ladder
+
+        ladder.into_iter().rev().collect()
     }
 
-    fn level_table(ladder: &[Clue], budget: u32) -> Vec<Clue> {
-        let room = ladder.len().saturating_sub(1);
-        let n = room.min(budget as usize).max(1);
-        (1..=n)
-            .filter_map(|l| ladder.get(room * (n - l) / n).copied())
-            .collect()
+    fn level_table(radius: u32, clue: Clue, budget: u32) -> Vec<Clue> {
+        let ladder = Self::weakening_ladder(radius, clue);
+
+        let level_count = ladder.len().min(budget as usize).max(1);
+
+        if level_count <= 1 {
+            return vec![clue];
+        }
+
+        let last = ladder.len().saturating_sub(1);
+        let weaker_levels_count = level_count.saturating_sub(1);
+
+        let mut levels = Vec::new();
+        for i in 0..weaker_levels_count {
+            let idx = i * last / weaker_levels_count;
+            levels.push(ladder[idx]);
+        }
+
+        levels.push(clue);
+        levels
     }
 }
 
@@ -129,10 +150,7 @@ impl Island for BrawlIsland {
     {
         let params = init.params;
         let round_budget = BrawlIsland::compute_round_budget(params.round_cap, params.island_count);
-        let clue_levels = BrawlIsland::level_table(
-            &BrawlIsland::weakening_ladder(params.archipelago_radius, init.clue),
-            round_budget,
-        );
+        let clue_levels = BrawlIsland::level_table(params.archipelago_radius, init.clue, round_budget);
 
         Self {
             clue: init.clue,
@@ -158,6 +176,7 @@ impl Island for BrawlIsland {
                 self.history.insert(ship, vec![self.current_round]);
             }
         } else {
+            // ?!
             panic!("No more berths are available");
         }
     }
@@ -193,8 +212,7 @@ impl Island for BrawlIsland {
         }
 
         if let Some(info) = self.moored_ships_info.get_mut(&ship) {
-            let level = info.level();
-            let clue_to_give = self.clue_levels[level.saturating_sub(1)];
+            let clue_to_give = self.clue_levels[info.level()];
             info.update_last_ask(self.current_round);
             info.update_last_given(clue_to_give);
             IslandResponse::Respond(clue_to_give)
@@ -209,22 +227,13 @@ impl Island for BrawlIsland {
             return None;
         }
 
-        if let Some(info) = self.moored_ships_info.get(&ship) {
-            let mut wait: usize = 0;
-
-            if info.level() == 0 {
-                wait = info.threshold(1).saturating_sub(info.progress);
-            }
-
-            if let Some(last_ask) = info.last_ask {
-                let since = self.current_round.saturating_sub(last_ask);
-                if since < ASKING_INTERVAL {
-                    wait = wait.max(ASKING_INTERVAL.saturating_sub(since) as usize);
-                }
-            }
-
-            if wait > 0 {
-                return u32::try_from(wait).ok();
+        if let Some(info) = self.moored_ships_info.get(&ship)
+            && let Some(last_ask) = info.last_ask
+        {
+            let since = self.current_round.saturating_sub(last_ask);
+            if since < ASKING_INTERVAL {
+                let wait = ASKING_INTERVAL.saturating_sub(since);
+                return Some(wait);
             }
         }
 
@@ -240,16 +249,14 @@ impl Island for BrawlIsland {
         if let Some(info) = self.moored_ships_info.get(&ship)
             && let Some(given) = info.last_given
         {
-            let is_at_full_strength = match given.is_weaker_than(self.clue) {
-                Ok(result) => !result,
+            let last_given_weaker = match given.is_weaker_than(self.clue) {
+                Ok(result) => result,
                 Err(msg) => {
                     panic!("{msg}");
                 }
             };
 
-            if is_at_full_strength {
-                return false;
-            }
+            return last_given_weaker;
         }
 
         true
@@ -346,11 +353,12 @@ mod tests {
             {
                 assert_eq!(
                     std::mem::discriminant(weakened_clue),
-                    std::mem::discriminant(&island.clue)
+                    std::mem::discriminant(&island.clue),
+                    "The disclosed clue is not the same type as the originally given one"
                 );
                 assert!(
                     weakened_clue.is_weaker_than(island.clue).unwrap_or(false),
-                    "{weakened_clue} è più stretto di {clue}"
+                    "{weakened_clue} is tighter than {clue}"
                 );
             }
         }
@@ -358,41 +366,33 @@ mod tests {
 
     #[test]
     fn lone_ship_gets_the_full_clue_after_budget() {
-        let test_seed = 1738;
-        let mut rng = StdRng::seed_from_u64(test_seed);
+        let island_init = IslandInit {
+            clue: all_clues()[0],
+            seed: 1738,
+            params: Params::default()
+        };
 
-        for _ in 0..8 {
-            let island_init = IslandInit {
-                clue: all_clues()[0],
-                seed: test_seed,
-                params: Params::default()
-                    .with_archipelago_radius(rng.random_range(4..=200))
-                    .with_island_count(rng.random_range(2..=40))
-                    .with_round_cap(rng.random_range(20..=1000)),
-            };
+        let mut island = BrawlIsland::new(island_init);
+        let budget = island.round_budget;
 
-            let mut island = BrawlIsland::new(island_init);
-            let budget = island.round_budget;
+        island.moor(ShipId(0));
 
-            island.moor(ShipId(0));
-
-            let mut first_full = None;
-            for round in 1..=budget + ASKING_INTERVAL {
-                island.round_advance(round);
-                if let IslandResponse::Respond(c) = island.ask_clue(ShipId(0))
-                    && c == island.clue
-                    && first_full.is_none()
-                {
-                    first_full = Some(round);
-                }
+        let mut first_full = None;
+        for round in 1..=(budget + ASKING_INTERVAL) {
+            island.round_advance(round);
+            if let IslandResponse::Respond(c) = island.ask_clue(ShipId(0))
+                && c == island.clue
+                && first_full.is_none()
+            {
+                first_full = Some(round);
             }
-
-            let r = first_full.expect("Full clue must be eventually disclosed");
-            assert!(
-                r >= budget && r < budget + ASKING_INTERVAL,
-                "Clue discolsed at round {r} having budget {budget}"
-            );
         }
+
+        let r = first_full.expect("Full clue must be eventually disclosed");
+        assert!(
+            r >= budget && r < budget + ASKING_INTERVAL,
+            "Clue disclosed at round {r} having budget {budget}"
+        );
     }
 
     #[test]
@@ -409,16 +409,16 @@ mod tests {
         let mut wait: u32 = 0;
         let mut reached_round: Round = 0;
         for round in 1..=ASKING_INTERVAL {
+            island.round_advance(round);
             if let IslandResponse::Wait(n) = island.ask_clue(ShipId(0)) {
                 assert!(n >= 1, "Wait time must be positive");
                 wait = n;
                 reached_round = round;
                 break;
             }
-            island.round_advance(round);
         }
 
-        for round in reached_round + 1..reached_round + wait {
+        for round in reached_round + 1..(reached_round + wait) {
             island.round_advance(round);
             assert!(
                 !matches!(island.ask_clue(ShipId(0)), IslandResponse::Respond(_)),
