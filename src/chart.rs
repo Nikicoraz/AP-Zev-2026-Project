@@ -1,4 +1,5 @@
 mod generation;
+mod validation;
 
 use clues::Clue;
 use conformance::{Chart, GenErrItem, GenError};
@@ -6,23 +7,39 @@ use generation::{
     check_connected_water, choose_treasure, create_islands, generate_cliffs, generate_islands, generate_rocks,
     plain_water_map,
 };
+use std::collections::{BTreeMap, BTreeSet};
+use validation::validate_move;
 
 use geometry::{Cell, DefaultMap, Map};
 use islandtrait::island::Island;
 use messages::harness_prelude::{Action, Outcome};
-use rand::SeedableRng;
 use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
 use shared::{Params, Round, Seed, ShipId};
 use views::{Rejection, Report, ShipView, SpectatorView};
+use wind::wind_at;
 
 pub struct ZevChart {
+    // Generation
     map: DefaultMap,
     treasure_cell: Cell,
     islands: Vec<Box<dyn Island>>,
+    weather_seed: Seed,
+    current_round: Round,
+
+    // Validate and apply
+    sunken_ships: BTreeSet<ShipId>,
+    ship_positions: BTreeMap<ShipId, Cell>,
+}
+
+#[derive(Debug)]
+pub struct ZevChartValidatedAction {
+    ship: ShipId,
+    action: Action,
 }
 
 impl Chart for ZevChart {
-    type ValidatedAction = ();
+    type ValidatedAction = ZevChartValidatedAction;
 
     fn generate(seed: Seed, params: &Params) -> Result<Self, GenError> {
         let mut rng = StdRng::seed_from_u64(seed);
@@ -52,15 +69,59 @@ impl Chart for ZevChart {
 
         let islands = create_islands(&mut rng, params.island_count, &current, treasure_cell, seed, params)?;
 
+        let mut initial_ship_positions: BTreeMap<ShipId, Cell> = BTreeMap::new();
+        for (ship_id, corner) in current.corners().iter().enumerate() {
+            initial_ship_positions.insert(ShipId(ship_id as u8), *corner);
+        }
+
+        let weather_seed = rng.next_u64();
+
         Ok(Self {
             map: current,
             treasure_cell,
             islands,
+            weather_seed,
+            current_round: 0,
+            sunken_ships: BTreeSet::new(),
+            ship_positions: initial_ship_positions,
         })
     }
 
     fn validate(&self, ship: ShipId, action: &Action) -> Result<Self::ValidatedAction, Rejection> {
-        todo!()
+        match action {
+            Action::Move { to } => {
+                let wind_dir = wind_at(self.weather_seed, self.current_round);
+                validate_move(ship, &self.ship_positions, *to, &self.map, wind_dir)?;
+                Ok(Self::ValidatedAction { ship, action: *action })
+            }
+            Action::Moor { .. } => {
+                todo!()
+            }
+            Action::AskClue => {
+                todo!()
+            }
+            Action::Bombard { .. } => {
+                todo!()
+            }
+            Action::ProposeAlliance { .. } => {
+                todo!()
+            }
+            Action::AcceptAlliance { .. } => {
+                todo!()
+            }
+            Action::BreakAlliance => {
+                todo!()
+            }
+            Action::Declare => {
+                todo!()
+            }
+            Action::Hold => {
+                todo!()
+            }
+            _ => {
+                panic!("Unsupported action type")
+            }
+        }
     }
 
     fn apply(&mut self, action: Self::ValidatedAction) {
