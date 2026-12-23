@@ -8,14 +8,14 @@ use generation::{
     plain_water_map,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use validation::validate_move;
+use validation::{validate_moor, validate_move};
 
 use geometry::{Cell, DefaultMap, Map};
 use islandtrait::island::Island;
 use messages::harness_prelude::{Action, Outcome};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
-use shared::{Params, Round, Seed, ShipId};
+use shared::{IslandId, Params, Round, Seed, ShipId};
 use views::{Rejection, Report, ShipView, SpectatorView};
 use wind::wind_at;
 
@@ -23,7 +23,7 @@ pub struct ZevChart {
     // Generation
     map: DefaultMap,
     treasure_cell: Cell,
-    islands: Vec<Box<dyn Island>>,
+    islands: BTreeMap<IslandId, Box<dyn Island>>,
     weather_seed: Seed,
     current_round: Round,
 
@@ -94,8 +94,9 @@ impl Chart for ZevChart {
                 validate_move(ship, &self.ship_positions, *to, &self.map, wind_dir)?;
                 Ok(Self::ValidatedAction { ship, action: *action })
             }
-            Action::Moor { .. } => {
-                todo!()
+            Action::Moor { island } => {
+                validate_moor(ship, &self.ship_positions, *island, &self.map, &self.islands)?;
+                Ok(Self::ValidatedAction { ship, action: *action })
             }
             Action::AskClue => {
                 todo!()
@@ -115,9 +116,7 @@ impl Chart for ZevChart {
             Action::Declare => {
                 todo!()
             }
-            Action::Hold => {
-                todo!()
-            }
+            Action::Hold => Ok(Self::ValidatedAction { ship, action: *action }),
             _ => {
                 panic!("Unsupported action type")
             }

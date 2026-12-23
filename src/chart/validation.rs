@@ -1,5 +1,6 @@
-use geometry::{Cell, DefaultMap, Direction, Map};
-use shared::ShipId;
+use geometry::{Cell, DefaultMap, Direction, Map, Terrain};
+use islandtrait::island::{Island, MoorResponse};
+use shared::{IslandId, ShipId};
 use std::collections::BTreeMap;
 use views::Rejection;
 
@@ -10,26 +11,6 @@ pub fn validate_move(
     map: &DefaultMap,
     wind_dir: Direction,
 ) -> Result<(), Rejection> {
-    // If the position of the ship is unavailable, nothing can be done
-    let from = match ship_positions.get(&ship) {
-        Some(cell) => cell,
-        None => {
-            panic!("Move Action for a non-existing or sunken ship");
-        }
-    };
-
-    // Check whether the target cell is a neighbour of the current ship's position
-    if !from.neighbours().contains(&to) {
-        return Err(Rejection::NotANeighbour);
-    }
-
-    // Check whether the target cell is water (that is Clear or Rock)
-    // the cells iterated over by the result of water_cells are guaranteed to lie inside the map, so
-    // there is no need for a second check of the bounds
-    if !map.water_cells().any(|cell| cell == to) {
-        return Err(Rejection::CellIsLand);
-    }
-
     const ALL_DIRECTIONS: [Direction; 6] = [
         Direction::West,
         Direction::NorthWest,
@@ -38,6 +19,26 @@ pub fn validate_move(
         Direction::SouthEast,
         Direction::SouthWest,
     ];
+
+    // If the position of the ship is unavailable, nothing can be done
+    let Some(from) = ship_positions.get(&ship) else {
+        panic!("Move Action for a non-existing or sunken ship");
+    };
+
+    // Check whether the target cell is a neighbour of the current ship's position
+    if !from.neighbours().contains(&to) {
+        return Err(Rejection::NotANeighbour);
+    }
+
+    // Check whether the target lies inside the archipelago bounds
+    if !map.contains(to) {
+        return Err(Rejection::OutsideArchipelago);
+    }
+
+    // Check whether the target cell is water (that is Clear or Rock)
+    if !map.water_cells().any(|cell| cell == to) {
+        return Err(Rejection::CellIsLand);
+    }
 
     // Check whether the course is directly into the wind
     let delta = (to.q - from.q, to.r - from.r);
@@ -56,15 +57,54 @@ pub fn validate_move(
 
     // Check if the target Cell is occupied by any other ship
     for key in ship_positions.keys() {
-        match ship_positions.get(key) {
-            Some(pos) => {
-                if *pos == to {
-                    return Err(Rejection::CellOccupied);
-                }
-            }
-            None => {}
+        if let Some(pos) = ship_positions.get(key)
+            && *pos == to
+        {
+            return Err(Rejection::CellOccupied);
         }
     }
 
     Ok(())
+}
+
+pub fn validate_moor(
+    ship: ShipId,
+    ship_positions: &BTreeMap<ShipId, Cell>,
+    island: IslandId,
+    map: &DefaultMap,
+    islands: &BTreeMap<IslandId, Box<dyn Island>>,
+) -> Result<(), Rejection> {
+    // If the position of the ship is unavailable, nothing can be done
+    let Some(ship_position) = ship_positions.get(&ship) else {
+        panic!("Move Action for a non-existing or sunken ship");
+    };
+
+    // Check if the ship is adjacent to an island cell having the same IslandId.
+    let is_adjacent_to_target_island =
+        ship_position
+            .neighbours()
+            .iter()
+            .any(|neighbour| match map.terrain(*neighbour) {
+                Some(Terrain::Island(island_id)) => island_id == *island,
+                _ => false,
+            });
+
+    if !is_adjacent_to_target_island {
+        // ISSUE: Missing Rejection variant for this scenario.
+        return Err(Rejection::NoBerth);
+    }
+
+    // Check the island's answer to the moor request.
+    if let Some(target_island) = islands.get(&island) {
+        match target_island.can_moor(ship) {
+            MoorResponse::Accepted => Ok(()),
+            MoorResponse::Refused => Err(Rejection::IslandRefused),
+            MoorResponse::NoBerth => Err(Rejection::NoBerth),
+            _ => {
+                panic!("Invalid moor response from island");
+            }
+        }
+    } else {
+        panic!("IslandId {:?} is in the archipelago, but not in the chart", island);
+    }
 }
