@@ -2,7 +2,7 @@ use crate::admiralty::Admiralty;
 use logging::Fields;
 use messages::harness_prelude::Action;
 use shared::ShipId;
-use views::ShipStatus;
+use views::{Rejection, ShipStatus};
 
 pub const EMPTY_FIELDS: Fields = Fields {
     action: None,
@@ -14,10 +14,31 @@ pub const EMPTY_FIELDS: Fields = Fields {
     response: None,
 };
 
-// TODO: rejection string is not set
-pub fn fields_from_action(action: &Action, ship: ShipId, admiralty: &Admiralty) -> Fields {
+fn rejection_to_string(rejection: Rejection) -> &'static str {
+    match rejection {
+        Rejection::NotANeighbour => "Not a neighbour",
+        Rejection::OutsideArchipelago => "Outside archipelago",
+        Rejection::CellIsLand => "Cell is land",
+        Rejection::CellOccupied => "Cell occupied",
+        Rejection::AgainstTheWind => "Against the wind",
+        Rejection::NotMoored => "Not moored",
+        Rejection::OutOfRange => "Out of range",
+        Rejection::NotVisible => "Not visible",
+        Rejection::AlreadyAllied { .. } => "Already allied",
+        Rejection::NotAllied => "Not allied",
+        Rejection::TargetHasSunk => "Target has sunk",
+        Rejection::NoBerth => "No berth",
+        Rejection::NoSuchProposal => "No such proposal",
+        Rejection::IslandRefused => "Island refused",
+        Rejection::MailRefused => "Mail refused",
+        Rejection::RoundError => "Round error",
+    }
+}
+
+pub fn fields_from_action(action: Action, ship: ShipId, rejection: Rejection, admiralty: &Admiralty) -> Fields {
     let with_action = Fields {
         action: Some(action.name()),
+        rejection: Some(rejection_to_string(rejection)),
         ..EMPTY_FIELDS
     };
 

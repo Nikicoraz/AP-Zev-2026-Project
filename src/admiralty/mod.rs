@@ -16,7 +16,7 @@ use messages::harness_prelude::{
 };
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
-use shared::{Params, Round, Seed, ShipId, TurnMode};
+use shared::{Params, Round, Seed, ShipId, TurnMode, TurnToken};
 use shiptrait::ship_trait::ShipTrait;
 use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
@@ -54,22 +54,36 @@ impl ShipTrait<DefaultMap> for DummyShip {
 
         let second_message = self.channel_manager.receive_from_admiralty();
 
+        let outbox = if self.id == ShipId(1) {
+            vec![Letter {
+                to: ShipId(0),
+                text: "Ciao".to_string(),
+                clues: Vec::new(),
+            }]
+        } else if self.id == ShipId(3) {
+            let letter = Letter {
+                to: ShipId(4),
+                text: "Ciao2".to_string(),
+                clues: Vec::new(),
+            };
+
+            vec![letter.clone(), letter.clone(), letter.clone(), letter.clone()]
+        } else {
+            Vec::new()
+        };
+
         match second_message {
             CommsOutcome::Success(Some(x)) => match x {
                 AdmiraltyToShip::RoundOpen { round, token, .. } => {
                     self.channel_manager.send_to_admiralty(ShipToAdmiralty::Submit {
                         round,
-                        token,
-                        action: Action::Hold,
-                        outbox: if self.id == ShipId(1) {
-                            vec![Letter {
-                                to: ShipId(0),
-                                text: "Ciao".to_string(),
-                                clues: Vec::new(),
-                            }]
+                        token: if self.id == ShipId(2) {
+                            TurnToken::new(42)
                         } else {
-                            vec![]
+                            token
                         },
+                        action: Action::Hold,
+                        outbox,
                     });
                 }
                 _ => {}
@@ -93,6 +107,8 @@ pub struct Admiralty {
     expired: BTreeSet<ShipId>,
     round: Round,
     poste: PosteItaliane,
+    round_tokens: BTreeMap<ShipId, TurnToken>,
+    rng: StdRng,
 }
 
 impl Admiralty {
@@ -110,6 +126,8 @@ impl Admiralty {
             expired: BTreeSet::new(),
             round: 1,
             poste: PosteItaliane::new(),
+            round_tokens: BTreeMap::new(),
+            rng: StdRng::seed_from_u64(game_seed),
         }
     }
 
@@ -159,9 +177,11 @@ impl Admiralty {
 
                 // Clear the expired list and set all expired ship actions to Hold
                 while let Some(ship) = self.expired.pop_first() {
-                    self.process_ship_actions(
+                    let evaluated = self.process_ship_actions(ship, Action::Hold);
+
+                    self.log_ship_action_result(
+                        evaluated,
                         ship,
-                        Action::Hold,
                         &mut round_events,
                         &mut round_rejections,
                         &mut round_scope,

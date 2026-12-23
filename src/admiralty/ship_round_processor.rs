@@ -5,9 +5,8 @@ use conformance::GenError;
 use geometry::{Cell, DefaultMap, Terrain};
 use logging::{Dir, LogContext, RoundScope, Source, warn};
 use messages::harness_prelude::AdmiraltyToShip::{RoundOpen, RoundResult};
-use messages::harness_prelude::{
-    Action, AdmiraltyChannelManager, AdmiraltyMessageManager, CommsOutcome, Outcome, ShipToAdmiralty,
-};
+use messages::harness_prelude::{Action, AdmiraltyChannelManager, AdmiraltyMessageManager, CommsOutcome, Outcome};
+use rand::Rng;
 use shared::{Params, Round, Seed, ShipId, TurnToken};
 use std::collections::BTreeMap;
 use views::{Event, Rejection, Report, ShipStatus, ShipView, SpectatorView};
@@ -123,20 +122,8 @@ impl Admiralty {
         match admiralty.receive_from_ship(id) {
             CommsOutcome::Success(msg) => {
                 if let Some(msg) = msg {
-                    match msg {
-                        ShipToAdmiralty::Submit {
-                            round,
-                            action,
-                            token,
-                            outbox,
-                        } => {
-                            // TODO: check token if the same as the one of the round open
-                            for letter in outbox {
-                                self.poste.add_letter(id, self.round, letter);
-                            }
-                            self.process_ship_actions(id, action, events, rejections, log);
-                        }
-                    }
+                    let evaluated = self.process_ship_success(id, msg);
+                    self.log_ship_action_result(evaluated, id, events, rejections, log);
                 } else {
                     warn(
                         LogContext {
@@ -154,7 +141,8 @@ impl Admiralty {
                 panic!("The communication channel should never be full")
             }
             CommsOutcome::TimeOut => {
-                self.process_ship_actions(id, Action::Hold, events, rejections, log);
+                let evaluated = self.process_ship_actions(id, Action::Hold);
+                self.log_ship_action_result(evaluated, id, events, rejections, log);
                 log.deadline_missed(LogContext {
                     round: Some(self.round),
                     source: Source::Admiralty,
@@ -187,13 +175,16 @@ impl Admiralty {
     pub(super) fn send_new_round_to_ship(&mut self, admiralty: &mut AdmiraltyChannelManager<DefaultMap>, id: ShipId) {
         let view = self.generate_ship_view(id);
 
-        // TODO: Also here nonce generation
+        // Generate a new random turn token
+        let turn_token = TurnToken::new(self.rng.next_u64());
+        self.round_tokens.insert(id, turn_token.clone());
+
         admiralty.send_to_ship(
             id,
             RoundOpen {
                 round: self.round,
                 deadline_ms: self.round_deadline,
-                token: TurnToken::new(6),
+                token: turn_token,
                 view,
             },
         );
