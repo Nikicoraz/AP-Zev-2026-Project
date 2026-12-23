@@ -10,6 +10,7 @@ use generation::{
 use std::collections::{BTreeMap, BTreeSet};
 use validation::{validate_ask_clue, validate_moor, validate_move};
 
+use crate::chart::validation::validate_propose_alliance;
 use geometry::{Cell, DefaultMap, Map};
 use islandtrait::island::Island;
 use messages::harness_prelude::{Action, Outcome};
@@ -31,6 +32,8 @@ pub struct ZevChart {
     sunken_ships: BTreeSet<ShipId>,
     ship_positions: BTreeMap<ShipId, Cell>,
     ships_mooring: BTreeMap<ShipId, IslandId>,
+    alliances: BTreeMap<ShipId, ShipId>,
+    proposals: BTreeMap<ShipId, ShipId>,
 }
 
 #[derive(Debug)]
@@ -109,10 +112,11 @@ impl Chart for ZevChart {
             Action::Bombard { .. } => {
                 todo!()
             }
-            Action::ProposeAlliance { .. } => {
-                todo!()
+            Action::ProposeAlliance { to } => {
+                validate_propose_alliance(ship, &self.alliances, *to, &self.sunken_ships)?;
+                Ok(Self::ValidatedAction { ship, action: *action })
             }
-            Action::AcceptAlliance { .. } => {
+            Action::AcceptAlliance { proposer } => {
                 todo!()
             }
             Action::BreakAlliance => {

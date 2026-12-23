@@ -1,7 +1,7 @@
 use geometry::{Cell, DefaultMap, Direction, Map, Terrain};
-use islandtrait::island::{Island, IslandResponse, MoorResponse};
+use islandtrait::island::{Island, MoorResponse};
 use shared::{IslandId, ShipId};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use views::Rejection;
 
 pub fn validate_move(
@@ -115,4 +115,21 @@ pub fn validate_ask_clue(ship: ShipId, ships_mooring: &BTreeMap<ShipId, IslandId
     } else {
         Err(Rejection::NotMoored)
     }
+}
+
+pub fn validate_propose_alliance(
+    ship: ShipId,
+    alliances: &BTreeMap<ShipId, ShipId>,
+    to: ShipId,
+    sunken_ships: &BTreeSet<ShipId>,
+) -> Result<(), Rejection> {
+    if let Some(ally) = alliances.get(&ship) {
+        return Err(Rejection::AlreadyAllied { with: *ally });
+    }
+
+    if sunken_ships.contains(&to) {
+        return Err(Rejection::TargetHasSunk);
+    }
+
+    Ok(())
 }
