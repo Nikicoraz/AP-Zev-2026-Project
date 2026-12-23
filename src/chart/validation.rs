@@ -144,11 +144,19 @@ pub fn validate_accept_alliance(
         return Err(Rejection::AlreadyAllied { with: *ally });
     }
 
-    if let Some(target) = proposals.get(&proposer) {
-        if *target == ship {
-            return Ok(());
-        }
+    if let Some(target) = proposals.get(&proposer)
+        && *target == ship
+    {
+        return Ok(());
     }
 
     Err(Rejection::NoSuchProposal)
+}
+
+pub fn validate_break_alliance(ship: ShipId, alliances: &BTreeMap<ShipId, ShipId>) -> Result<(), Rejection> {
+    if alliances.get(&ship).is_some() {
+        Ok(())
+    } else {
+        Err(Rejection::NotAllied)
+    }
 }
