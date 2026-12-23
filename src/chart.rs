@@ -10,7 +10,9 @@ use generation::{
 use std::collections::{BTreeMap, BTreeSet};
 use validation::{validate_ask_clue, validate_moor, validate_move};
 
-use crate::chart::validation::{validate_accept_alliance, validate_bombard, validate_break_alliance, validate_propose_alliance};
+use crate::chart::validation::{
+    validate_accept_alliance, validate_bombard, validate_break_alliance, validate_propose_alliance,
+};
 use geometry::{Cell, DefaultMap, Map};
 use islandtrait::island::Island;
 use messages::harness_prelude::{Action, Outcome};
@@ -111,7 +113,14 @@ impl Chart for ZevChart {
                 validate_ask_clue(ship, &self.ships_mooring)?;
             }
             Action::Bombard { target } => {
-                validate_bombard(ship, &self.ship_positions, *target, &self.sunken_ships, &self.map, &self.params)?;
+                validate_bombard(
+                    ship,
+                    &self.ship_positions,
+                    *target,
+                    &self.sunken_ships,
+                    &self.map,
+                    &self.params,
+                )?;
             }
             Action::ProposeAlliance { to } => {
                 validate_propose_alliance(ship, &self.alliances, *to, &self.sunken_ships)?;
@@ -122,7 +131,7 @@ impl Chart for ZevChart {
             Action::BreakAlliance => {
                 validate_break_alliance(ship, &self.alliances)?;
             }
-            Action::Declare | Action::Hold => {},
+            Action::Declare | Action::Hold => {}
             _ => {
                 panic!("Unsupported action type")
             }

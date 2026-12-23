@@ -1,4 +1,4 @@
-use geometry::{visible, Cell, DefaultMap, Direction, Map, Terrain};
+use geometry::{Cell, DefaultMap, Direction, Map, Terrain, visible};
 use islandtrait::island::{Island, MoorResponse};
 use shared::{IslandId, Params, ShipId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -167,7 +167,7 @@ pub fn validate_bombard(
     target: ShipId,
     sunken_ships: &BTreeSet<ShipId>,
     map: &DefaultMap,
-    params: &Params
+    params: &Params,
 ) -> Result<(), Rejection> {
     if sunken_ships.contains(&target) {
         return Err(Rejection::TargetHasSunk);
