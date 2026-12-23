@@ -10,7 +10,7 @@ use generation::{
 use std::collections::{BTreeMap, BTreeSet};
 use validation::{validate_ask_clue, validate_moor, validate_move};
 
-use crate::chart::validation::validate_propose_alliance;
+use crate::chart::validation::{validate_accept_alliance, validate_propose_alliance};
 use geometry::{Cell, DefaultMap, Map};
 use islandtrait::island::Island;
 use messages::harness_prelude::{Action, Outcome};
@@ -91,6 +91,8 @@ impl Chart for ZevChart {
             sunken_ships: BTreeSet::new(),
             ship_positions: initial_ship_positions,
             ships_mooring: BTreeMap::new(),
+            alliances: BTreeMap::new(),
+            proposals: BTreeMap::new(),
         })
     }
 
@@ -117,7 +119,8 @@ impl Chart for ZevChart {
                 Ok(Self::ValidatedAction { ship, action: *action })
             }
             Action::AcceptAlliance { proposer } => {
-                todo!()
+                validate_accept_alliance(ship, &self.alliances, &self.proposals, *proposer)?;
+                Ok(Self::ValidatedAction { ship, action: *action })
             }
             Action::BreakAlliance => {
                 todo!()
@@ -158,6 +161,7 @@ impl Chart for ZevChart {
 
     fn map(&self) -> &impl Map {
         // Make the compiler shut up as todo!() does not work in this instance
+        // Remove this when merging
         &self.map
     }
 
