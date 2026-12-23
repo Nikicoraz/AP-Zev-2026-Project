@@ -177,7 +177,12 @@ impl Island for BrawlIsland {
         }
     }
 
-    fn can_moor(&self, _ship: ShipId) -> MoorResponse {
+    fn can_moor(&self, ship: ShipId) -> MoorResponse {
+        if self.is_moored(ship) {
+            // Ship is already moored.
+            return MoorResponse::Refused;
+        }
+
         // The "moor", the better >:)
         if self.moored_ships.len() < BERTH_NUMBER as usize {
             MoorResponse::Accepted
