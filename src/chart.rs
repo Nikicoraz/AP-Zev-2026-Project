@@ -10,7 +10,7 @@ use generation::{
 use std::collections::{BTreeMap, BTreeSet};
 use validation::{validate_ask_clue, validate_moor, validate_move};
 
-use crate::chart::validation::{validate_accept_alliance, validate_break_alliance, validate_propose_alliance};
+use crate::chart::validation::{validate_accept_alliance, validate_bombard, validate_break_alliance, validate_propose_alliance};
 use geometry::{Cell, DefaultMap, Map};
 use islandtrait::island::Island;
 use messages::harness_prelude::{Action, Outcome};
@@ -22,6 +22,7 @@ use wind::wind_at;
 
 pub struct ZevChart {
     // Generation
+    params: Params,
     map: DefaultMap,
     treasure_cell: Cell,
     islands: BTreeMap<IslandId, Box<dyn Island>>,
@@ -83,6 +84,7 @@ impl Chart for ZevChart {
         let weather_seed = rng.next_u64();
 
         Ok(Self {
+            params: *params,
             map: current,
             treasure_cell,
             islands,
@@ -101,37 +103,32 @@ impl Chart for ZevChart {
             Action::Move { to } => {
                 let wind_dir = wind_at(self.weather_seed, self.current_round);
                 validate_move(ship, &self.ship_positions, *to, &self.map, wind_dir)?;
-                Ok(Self::ValidatedAction { ship, action: *action })
             }
             Action::Moor { island } => {
                 validate_moor(ship, &self.ship_positions, *island, &self.map, &self.islands)?;
-                Ok(Self::ValidatedAction { ship, action: *action })
             }
             Action::AskClue => {
                 validate_ask_clue(ship, &self.ships_mooring)?;
-                Ok(Self::ValidatedAction { ship, action: *action })
             }
-            Action::Bombard { .. } => {
-                todo!()
+            Action::Bombard { target } => {
+                validate_bombard(ship, &self.ship_positions, *target, &self.sunken_ships, &self.map, &self.params)?;
             }
             Action::ProposeAlliance { to } => {
                 validate_propose_alliance(ship, &self.alliances, *to, &self.sunken_ships)?;
-                Ok(Self::ValidatedAction { ship, action: *action })
             }
             Action::AcceptAlliance { proposer } => {
                 validate_accept_alliance(ship, &self.alliances, &self.proposals, *proposer)?;
-                Ok(Self::ValidatedAction { ship, action: *action })
             }
             Action::BreakAlliance => {
                 validate_break_alliance(ship, &self.alliances)?;
-                Ok(Self::ValidatedAction { ship, action: *action })
             }
-            Action::Declare => Ok(Self::ValidatedAction { ship, action: *action }),
-            Action::Hold => Ok(Self::ValidatedAction { ship, action: *action }),
+            Action::Declare | Action::Hold => {},
             _ => {
                 panic!("Unsupported action type")
             }
         }
+
+        Ok(Self::ValidatedAction { ship, action: *action })
     }
 
     fn apply(&mut self, action: Self::ValidatedAction) {

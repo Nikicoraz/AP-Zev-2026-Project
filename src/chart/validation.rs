@@ -1,6 +1,6 @@
-use geometry::{Cell, DefaultMap, Direction, Map, Terrain};
+use geometry::{visible, Cell, DefaultMap, Direction, Map, Terrain};
 use islandtrait::island::{Island, MoorResponse};
-use shared::{IslandId, ShipId};
+use shared::{IslandId, Params, ShipId};
 use std::collections::{BTreeMap, BTreeSet};
 use views::Rejection;
 
@@ -159,4 +159,35 @@ pub fn validate_break_alliance(ship: ShipId, alliances: &BTreeMap<ShipId, ShipId
     } else {
         Err(Rejection::NotAllied)
     }
+}
+
+pub fn validate_bombard(
+    ship: ShipId,
+    ship_positions: &BTreeMap<ShipId, Cell>,
+    target: ShipId,
+    sunken_ships: &BTreeSet<ShipId>,
+    map: &DefaultMap,
+    params: &Params
+) -> Result<(), Rejection> {
+    if sunken_ships.contains(&target) {
+        return Err(Rejection::TargetHasSunk);
+    }
+
+    let Some(&shooter_cell) = ship_positions.get(&ship) else {
+        panic!(" Bombard Action with a non-existing or sunken target ship");
+    };
+
+    let Some(&target_cell) = ship_positions.get(&ship) else {
+        panic!("Bombard Action with a non-existing or sunken target ship");
+    };
+
+    if !visible(map, shooter_cell, target_cell, params.vision_range) {
+        return Err(Rejection::NotVisible);
+    }
+
+    if shooter_cell.distance(target_cell) > params.bombard_range {
+        return Err(Rejection::OutOfRange);
+    }
+
+    Ok(())
 }
