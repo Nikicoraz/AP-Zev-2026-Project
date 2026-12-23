@@ -85,7 +85,7 @@ pub fn validate_moor(
             .neighbours()
             .iter()
             .any(|neighbour| match map.terrain(*neighbour) {
-                Some(Terrain::Island(island_id)) => island_id == *island,
+                Some(Terrain::Island(island_id)) => island_id == island,
                 _ => false,
             });
 
@@ -105,6 +105,6 @@ pub fn validate_moor(
             }
         }
     } else {
-        panic!("IslandId {:?} is in the archipelago, but not in the chart", island);
+        panic!("IslandId {island:?} is in the archipelago, but not in the chart");
     }
 }
