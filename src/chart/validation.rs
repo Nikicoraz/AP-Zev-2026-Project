@@ -1,5 +1,5 @@
 use geometry::{Cell, DefaultMap, Direction, Map, Terrain};
-use islandtrait::island::{Island, MoorResponse};
+use islandtrait::island::{Island, IslandResponse, MoorResponse};
 use shared::{IslandId, ShipId};
 use std::collections::BTreeMap;
 use views::Rejection;
@@ -106,5 +106,13 @@ pub fn validate_moor(
         }
     } else {
         panic!("IslandId {island:?} is in the archipelago, but not in the chart");
+    }
+}
+
+pub fn validate_ask_clue(ship: ShipId, ships_mooring: &BTreeMap<ShipId, IslandId>) -> Result<(), Rejection> {
+    if ships_mooring.get(&ship).is_some() {
+        Ok(())
+    } else {
+        Err(Rejection::NotMoored)
     }
 }

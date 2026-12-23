@@ -8,7 +8,7 @@ use generation::{
     plain_water_map,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use validation::{validate_moor, validate_move};
+use validation::{validate_ask_clue, validate_moor, validate_move};
 
 use geometry::{Cell, DefaultMap, Map};
 use islandtrait::island::Island;
@@ -30,6 +30,7 @@ pub struct ZevChart {
     // Validate and apply
     sunken_ships: BTreeSet<ShipId>,
     ship_positions: BTreeMap<ShipId, Cell>,
+    ships_mooring: BTreeMap<ShipId, IslandId>,
 }
 
 #[derive(Debug)]
@@ -70,8 +71,10 @@ impl Chart for ZevChart {
         let islands = create_islands(&mut rng, params.island_count, &current, treasure_cell, seed, params)?;
 
         let mut initial_ship_positions: BTreeMap<ShipId, Cell> = BTreeMap::new();
-        for (ship_id, corner) in current.corners().iter().enumerate() {
-            initial_ship_positions.insert(ShipId(ship_id as u8), *corner);
+
+        // Clippy suggestion, it works :/
+        for (ship_id, corner) in (0_u8..).zip(current.corners()) {
+            initial_ship_positions.insert(ShipId(ship_id), corner);
         }
 
         let weather_seed = rng.next_u64();
@@ -84,6 +87,7 @@ impl Chart for ZevChart {
             current_round: 0,
             sunken_ships: BTreeSet::new(),
             ship_positions: initial_ship_positions,
+            ships_mooring: BTreeMap::new(),
         })
     }
 
@@ -99,7 +103,8 @@ impl Chart for ZevChart {
                 Ok(Self::ValidatedAction { ship, action: *action })
             }
             Action::AskClue => {
-                todo!()
+                validate_ask_clue(ship, &self.ships_mooring)?;
+                Ok(Self::ValidatedAction { ship, action: *action })
             }
             Action::Bombard { .. } => {
                 todo!()
