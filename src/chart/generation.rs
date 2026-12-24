@@ -610,20 +610,25 @@ pub fn create_islands(
     treasure: Cell,
     seed: Seed,
     params: &Params,
-) -> Result<Vec<Box<dyn Island>>, GenError> {
+) -> Result<BTreeMap<IslandId, Box<dyn Island>>, GenError> {
     let clues = create_clues(rng, params.island_count, map, treasure)?;
 
     // TODO: hardcode the island variants
-    let mut islands: Vec<Box<dyn Island>> = Vec::new();
+    let mut islands: BTreeMap<IslandId, Box<dyn Island>> = BTreeMap::new();
 
     for idx in 0..island_count {
         match rng.random_range(0..2) {
             // TODO: insert the correct island variants
-            0 | 1 => islands.push(Box::new(DummyIsland::new(IslandInit {
-                clue: clues[idx as usize],
-                seed,
-                params: *params,
-            }))),
+            0 | 1 => {
+                islands.insert(
+                    IslandId(idx),
+                    Box::new(DummyIsland::new(IslandInit {
+                        clue: clues[idx as usize],
+                        seed,
+                        params: *params,
+                    })),
+                );
+            }
             _ => {}
         }
     }
