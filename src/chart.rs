@@ -34,7 +34,6 @@ pub struct ZevChart {
     // Validate and apply
     sunken_ships: BTreeSet<ShipId>,
     ship_positions: BTreeMap<ShipId, Cell>,
-    ships_mooring: BTreeMap<ShipId, IslandId>,
     alliances: BTreeMap<ShipId, ShipId>,
     proposals: BTreeMap<ShipId, ShipId>,
 }
@@ -94,7 +93,6 @@ impl Chart for ZevChart {
             current_round: 0,
             sunken_ships: BTreeSet::new(),
             ship_positions: initial_ship_positions,
-            ships_mooring: BTreeMap::new(),
             alliances: BTreeMap::new(),
             proposals: BTreeMap::new(),
         })
@@ -110,7 +108,7 @@ impl Chart for ZevChart {
                 validate_moor(ship, &self.ship_positions, *island, &self.map, &self.islands)?;
             }
             Action::AskClue => {
-                validate_ask_clue(ship, &self.ships_mooring)?;
+                validate_ask_clue(ship, &self.islands)?;
             }
             Action::Bombard { target } => {
                 validate_bombard(

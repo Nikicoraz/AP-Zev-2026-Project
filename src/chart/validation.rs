@@ -109,8 +109,8 @@ pub fn validate_moor(
     }
 }
 
-pub fn validate_ask_clue(ship: ShipId, ships_mooring: &BTreeMap<ShipId, IslandId>) -> Result<(), Rejection> {
-    if ships_mooring.get(&ship).is_some() {
+pub fn validate_ask_clue(ship: ShipId, islands: &BTreeMap<IslandId, Box<dyn Island>>) -> Result<(), Rejection> {
+    if islands.iter().any(|(_, island)| island.is_moored(ship)) {
         Ok(())
     } else {
         Err(Rejection::NotMoored)
