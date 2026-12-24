@@ -58,7 +58,7 @@ impl Admiralty {
         &mut self,
         id: ShipId,
         msg: ShipToAdmiralty,
-    ) -> Result<Vec<Event>, (Action, Rejection)> {
+    ) -> Result<BTreeMap<ShipId, Vec<Event>>, (Action, Rejection)> {
         let ShipToAdmiralty::Submit {
             round,
             token,
@@ -81,14 +81,14 @@ impl Admiralty {
         &mut self,
         ship_id: ShipId,
         action: Action,
-    ) -> Result<Vec<Event>, (Action, Rejection)> {
+    ) -> Result<BTreeMap<ShipId, Vec<Event>>, (Action, Rejection)> {
         // TODO: return a result with the new ship state or change the staus inside self...
 
         // TODO: The result of the action should be sent to the ship
         let validated = self.chart.validate(ship_id, &action).map_err(|e| (action, e))?;
         self.chart.apply(validated);
 
-        Ok(Vec::new())
+        Ok(self.generate_events_from_actions(ship_id, action))
         // match self.chart.validate(ship_id, &action) {
         //     Ok(validated) => {
         //         self.chart.apply(validated);
@@ -112,7 +112,7 @@ impl Admiralty {
 
     pub(super) fn log_ship_action_result(
         &mut self,
-        result: Result<Vec<Event>, (Action, Rejection)>,
+        result: Result<BTreeMap<ShipId, Vec<Event>>, (Action, Rejection)>,
         id: ShipId,
         events: &mut BTreeMap<ShipId, Vec<Event>>,
         rejections: &mut BTreeMap<ShipId, Rejection>,
@@ -121,7 +121,9 @@ impl Admiralty {
         match result {
             Ok(resulting_events) => {
                 log.accepted();
-                events.entry(id).or_insert(Vec::new()).extend(resulting_events);
+                for (id, resulting_events) in resulting_events {
+                    events.entry(id).or_insert(Vec::new()).extend(resulting_events);
+                }
             }
             Err((action, rejection)) => {
                 rejections.insert(id, rejection);
@@ -191,5 +193,13 @@ impl Admiralty {
 
             i += 1;
         }
+    }
+
+    pub(super) fn get_status_or_panic(&self, id: ShipId) -> &ShipStatus {
+        self.statuses.get(&id).expect("Ship not registered")
+    }
+
+    pub(super) fn get_status_mut_or_panic(&mut self, id: ShipId) -> &mut ShipStatus {
+        self.statuses.get_mut(&id).expect("Ship not registered")
     }
 }

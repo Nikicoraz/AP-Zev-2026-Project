@@ -1,4 +1,5 @@
 mod admiralty_helpers;
+pub mod event_handler;
 mod keyed_btree_map;
 mod logging_helper;
 mod poste_italiane;
@@ -8,7 +9,7 @@ mod ship_view_generator;
 use crate::admiralty::poste_italiane::PosteItaliane;
 use crate::admiralty::ship_round_processor::Chart;
 use geometry::DefaultMap;
-use logging::GameScope;
+use logging::{Fields, GameScope, LogContext, Source, info};
 use messages::api::generate_all_channel_managers;
 use messages::harness_prelude::{
     Action, AdmiraltyMessageManager, AdmiraltyToShip, CartographerToAdmiralty, CommsOutcome, Letter,
@@ -24,34 +25,16 @@ use std::time::Duration;
 use views::ShipStatus;
 
 const CHANNEL_CAPACITY: usize = 16;
-const DEFAULT_WAIT_MS: u32 = 500;
+const DEFAULT_WAIT_MS: u64 = 1000;
 
 #[deprecated(note = "Change to group ship")]
 pub struct DummyShip {
     channel_manager: ShipChannelManager<DefaultMap>,
     id: ShipId,
 }
-impl ShipTrait<DefaultMap> for DummyShip {
-    fn new(channels: ShipChannelManager<DefaultMap>) -> Self {
-        Self {
-            channel_manager: channels,
-            id: ShipId(0),
-        }
-    }
 
-    fn run(&mut self) {
-        let welcome = self.channel_manager.receive_from_admiralty();
-        match welcome {
-            CommsOutcome::Success(a) => match a {
-                Some(x) => match x {
-                    AdmiraltyToShip::Welcome { ship, .. } => self.id = ship,
-                    _ => {}
-                },
-                None => {}
-            },
-            _ => {}
-        }
-
+impl DummyShip {
+    fn process_round(&mut self) {
         let second_message = self.channel_manager.receive_from_admiralty();
 
         let outbox = if self.id == ShipId(1) {
@@ -92,6 +75,48 @@ impl ShipTrait<DefaultMap> for DummyShip {
         };
 
         let round_result = self.channel_manager.receive_from_admiralty();
+        match round_result {
+            CommsOutcome::Success(msg) => {
+                if let Some(AdmiraltyToShip::RoundResult { inbox, .. }) = msg {
+                    for letter in inbox {
+                        info(
+                            LogContext::new(Source::Ship(self.id)),
+                            Fields::default(),
+                            format!("Received letter {:?}", letter),
+                        )
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl ShipTrait<DefaultMap> for DummyShip {
+    fn new(channels: ShipChannelManager<DefaultMap>) -> Self {
+        Self {
+            channel_manager: channels,
+            id: ShipId(0),
+        }
+    }
+
+    fn run(&mut self) {
+        let welcome = self.channel_manager.receive_from_admiralty();
+        match welcome {
+            CommsOutcome::Success(a) => match a {
+                Some(x) => match x {
+                    AdmiraltyToShip::Welcome { ship, .. } => self.id = ship,
+                    _ => {}
+                },
+                None => {}
+            },
+            _ => {}
+        }
+
+        let rounds = 3;
+        for _ in 0..rounds {
+            self.process_round()
+        }
     }
 }
 
@@ -194,7 +219,7 @@ impl Admiralty {
                 self.step = false;
 
                 // TODO: Remove
-                if self.round == 2 {
+                if self.round == 4 {
                     break;
                 }
             } else {
@@ -211,8 +236,7 @@ impl Admiralty {
                 }
             }
 
-            // TODO: Change to default wait ms
-            thread::sleep(Duration::new(5, 0));
+            thread::sleep(Duration::from_millis(DEFAULT_WAIT_MS));
         }
     }
 }

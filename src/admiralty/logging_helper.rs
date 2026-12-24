@@ -65,14 +65,14 @@ pub fn fields_from_action(action: Action, ship: ShipId, rejection: Rejection, ad
             ..with_action
         },
         Action::BreakAlliance => Fields {
-            other_ship: match admiralty.statuses.get(&ship).expect("Ship does not exist") {
+            other_ship: match admiralty.get_status_or_panic(ship) {
                 ShipStatus::Afloat { ally, .. } => ally.map(|x| x.0),
                 ShipStatus::Sunk { .. } => None,
             },
             ..with_action
         },
         Action::Declare => Fields {
-            cell: match admiralty.statuses.get(&ship).expect("Ship does not exist") {
+            cell: match admiralty.get_status_or_panic(ship) {
                 ShipStatus::Afloat { position, .. } => Some((position.q, position.r)),
                 _ => None,
             },
