@@ -15,7 +15,7 @@ use crate::chart::validation::{
 };
 use geometry::{Cell, DefaultMap, Map, Terrain, visible};
 use islandtrait::island::{Island, IslandResponse};
-use messages::harness_prelude::{Action, Outcome};
+use messages::harness_prelude::{Action, Outcome, ShipStanding};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use shared::{IslandId, Params, Round, Seed, ShipId};
@@ -265,6 +265,33 @@ impl ZevChart {
     fn apply_propose_alliance(&mut self, ship: ShipId, to: ShipId) {
         self.proposals.insert(ship, to);
     }
+
+    fn ranking(&self) -> [ShipStanding; 6] {
+        let mut ranking = [0, 1, 2, 3, 4, 5].map(|i| self.standing(ShipId(i)));
+        ranking.sort_by_key(|s| (std::cmp::Reverse(s.full_clues), s.ship));
+        ranking
+    }
+
+    fn standing(&self, ship: ShipId) -> ShipStanding {
+        if let Some(&(round, count)) = self.sunk_records.get(&ship) {
+            return ShipStanding {
+                ship,
+                full_clues: u8::try_from(count).unwrap_or(u8::MIN),
+                sunk_round: Some(round),
+            };
+        }
+
+        let count = self
+            .ship_clues
+            .get(&ship)
+            .map_or(0, |clues| clues.intersection(&self.island_clues).count());
+
+        ShipStanding {
+            ship,
+            full_clues: u8::try_from(count).unwrap_or(u8::MAX),
+            sunk_round: None,
+        }
+    }
 }
 
 impl Chart for ZevChart {
@@ -415,7 +442,32 @@ impl Chart for ZevChart {
         // Call advance_round on every Island
         // Call services for every moored ship
         // Increment current_round field
-        todo!()
+        let pending_reports = std::mem::take(&mut self.pending_reports);
+
+        self.current_round += 1;
+
+        // Give every island its turn
+        for island in self.islands.values_mut() {
+            island.round_advance(self.current_round.clone());
+        }
+
+        // TODO: Call services for every moored ship
+
+        // Check whether all ships are sunk
+        let all_sunken = (0u8..=5).all(|i| self.is_sunken(ShipId(i)));
+
+        // Check whether the game has ended
+        if all_sunken {
+            self.outcome = Some(Outcome::AllSunk {
+                ranking: self.ranking(),
+            });
+        } else if self.current_round >= self.params.round_cap {
+            self.outcome = Some(Outcome::RoundCap {
+                ranking: self.ranking(),
+            });
+        }
+
+        pending_reports
     }
 
     fn view_for(&self, _ship: ShipId) -> Option<ShipView> {
@@ -449,7 +501,7 @@ impl Chart for ZevChart {
     }
 
     fn is_sunken(&self, _ship_id: ShipId) -> bool {
-        todo!()
+        self.sunk_records.contains_key(&_ship_id)
     }
 
     fn learn(&mut self, to: ShipId, clues: &[Clue]) {
