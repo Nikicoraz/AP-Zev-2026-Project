@@ -30,6 +30,7 @@ pub struct ZevChart {
     islands: BTreeMap<IslandId, Box<dyn Island>>,
     weather_seed: Seed,
     current_round: Round,
+    outcome: Option<Outcome>,
 
     // Validate
     // TODO: Change this to be a unique Map between ShipIds and some struct holding the info
@@ -314,6 +315,7 @@ impl Chart for ZevChart {
             treasure_cell,
             islands,
             weather_seed,
+            outcome: None,
             current_round: 1,
             ship_positions: initial_ship_positions,
             alliances: BTreeMap::new(),
@@ -443,7 +445,7 @@ impl Chart for ZevChart {
     }
 
     fn round(&self) -> Round {
-        self.round.clone()
+        self.current_round.clone()
     }
 
     fn is_sunken(&self, _ship_id: ShipId) -> bool {
