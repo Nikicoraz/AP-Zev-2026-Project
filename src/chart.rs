@@ -14,7 +14,7 @@ use crate::chart::validation::{
     validate_accept_alliance, validate_bombard, validate_break_alliance, validate_propose_alliance,
 };
 use geometry::{Cell, DefaultMap, Map, Terrain, visible};
-use islandtrait::island::Island;
+use islandtrait::island::{Island, IslandResponse};
 use messages::harness_prelude::{Action, Outcome};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -38,6 +38,11 @@ pub struct ZevChart {
     alliances: BTreeMap<ShipId, ShipId>,
     proposals: BTreeMap<ShipId, ShipId>,
     declarations: Vec<(ShipId, Cell)>,
+
+    // Clue management
+    ship_clues: BTreeMap<ShipId, BTreeSet<Clue>>,
+    island_clues: BTreeSet<Clue>,
+    sunk_records: BTreeMap<ShipId, (Round, usize)>,
 
     // Pending action for reports
     // This field gets filled by the `apply` method.
@@ -84,6 +89,18 @@ impl ZevChart {
         self.alliances.retain(|k, v| *v != ship && *k != ship);
 
         self.leave_if_moored(ship);
+
+        let clues = self.ship_clues.remove(&ship).unwrap_or_default();
+        let full = clues.intersection(&self.island_clues).count();
+        self.sunk_records.insert(ship, (self.current_round, full));
+
+        if let Some(killer) = by {
+            self.ship_clues.entry(killer).or_default().extend(clues.iter().copied());
+            self.pending_reports.push(Report {
+                to: Self::get_single_recipient(killer),
+                event: Event::Inherited { from: ship, clues },
+            });
+        }
 
         self.pending_reports.push(Report {
             to: Self::get_single_recipient(ship),
@@ -156,12 +173,13 @@ impl ZevChart {
 
     fn apply_ask_clue(&mut self, ship: ShipId) {
         if let Some((island_id, island)) = self.islands.iter_mut().find(|(_, island)| island.is_moored(ship)) {
+            let answer = island.ask_clue(ship);
+            if let IslandResponse::Respond(clue) = &answer {
+                self.ship_clues.entry(ship).or_default().insert(*clue);
+            }
             self.pending_reports.push(Report {
                 to: Self::get_single_recipient(ship),
-                event: Event::Answered {
-                    island: *island_id,
-                    answer: island.ask_clue(ship),
-                },
+                event: Event::Answered { island: *island_id, answer },
             });
         } else {
             panic!("Validated AskClue Action has a non existing target");
@@ -299,6 +317,9 @@ impl Chart for ZevChart {
             proposals: BTreeMap::new(),
             ship_hulls: initial_ship_hulls,
             pending_reports: Vec::new(),
+            ship_clues: BTreeMap::new(),
+            island_clues: BTreeSet::new(),
+            sunk_records: BTreeMap::new(),
             declarations: Vec::new(),
         })
     }
@@ -432,7 +453,11 @@ impl Chart for ZevChart {
         todo!()
     }
 
-    fn learn(&mut self, _to: ShipId, _clues: &[Clue]) {
-        todo!()
+    fn learn(&mut self, to: ShipId, clues: &[Clue]) {
+        if let Some(&Some(_)) = self.ship_positions.get(&to) {
+            for clue in clues {
+                self.ship_clues.entry(to).or_default().insert(*clue);
+            }
+        }
     }
 }
