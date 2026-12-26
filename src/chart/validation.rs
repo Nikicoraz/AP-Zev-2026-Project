@@ -6,7 +6,7 @@ use views::Rejection;
 
 pub fn validate_move(
     ship: ShipId,
-    ship_positions: &BTreeMap<ShipId, Cell>,
+    ship_positions: &BTreeMap<ShipId, Option<Cell>>,
     to: Cell,
     map: &DefaultMap,
     wind_dir: Direction,
@@ -21,8 +21,12 @@ pub fn validate_move(
     ];
 
     // If the position of the ship is unavailable, nothing can be done
-    let Some(from) = ship_positions.get(&ship) else {
+    let Some(position) = ship_positions.get(&ship) else {
         panic!("Move Action for a non-existing");
+    };
+
+    let Some(from) = position else {
+        panic!("Move Action for sunk ship");
     };
 
     // Check whether the target cell is a neighbour of the current ship's position
@@ -57,7 +61,8 @@ pub fn validate_move(
 
     // Check if the target Cell is occupied by any other ship
     for key in ship_positions.keys() {
-        if let Some(pos) = ship_positions.get(key)
+        if let Some(other) = ship_positions.get(key)
+            && let Some(pos) = other
             && *pos == to
         {
             return Err(Rejection::CellOccupied);
@@ -69,14 +74,18 @@ pub fn validate_move(
 
 pub fn validate_moor(
     ship: ShipId,
-    ship_positions: &BTreeMap<ShipId, Cell>,
+    ship_positions: &BTreeMap<ShipId, Option<Cell>>,
     island: IslandId,
     map: &DefaultMap,
     islands: &BTreeMap<IslandId, Box<dyn Island>>,
 ) -> Result<(), Rejection> {
     // If the position of the ship is unavailable, nothing can be done
-    let Some(ship_position) = ship_positions.get(&ship) else {
+    let Some(ship_position_option) = ship_positions.get(&ship) else {
         panic!("Move Action for a non-existing ship");
+    };
+
+    let Some(ship_position) = ship_position_option else {
+        panic!("Move Action for a sunk ship");
     };
 
     // Check if the ship is adjacent to an island cell having the same IslandId.
@@ -121,17 +130,21 @@ pub fn validate_propose_alliance(
     ship: ShipId,
     alliances: &BTreeMap<ShipId, ShipId>,
     to: ShipId,
-    sunken_ships: &BTreeSet<ShipId>,
+    ship_positions: &BTreeMap<ShipId, Option<Cell>>,
 ) -> Result<(), Rejection> {
     if let Some(ally) = alliances.get(&ship) {
         return Err(Rejection::AlreadyAllied { with: *ally });
     }
 
-    if sunken_ships.contains(&to) {
-        return Err(Rejection::TargetHasSunk);
+    if let Some(ship_position) = ship_positions.get(&to) {
+        if ship_position.is_none() {
+            Err(Rejection::TargetHasSunk)
+        } else {
+            Ok(())
+        }
+    } else {
+        panic!("Target does not exist");
     }
-
-    Ok(())
 }
 
 pub fn validate_accept_alliance(
@@ -163,31 +176,34 @@ pub fn validate_break_alliance(ship: ShipId, alliances: &BTreeMap<ShipId, ShipId
 
 pub fn validate_bombard(
     ship: ShipId,
-    ship_positions: &BTreeMap<ShipId, Cell>,
+    ship_positions: &BTreeMap<ShipId, Option<Cell>>,
     target: ShipId,
-    sunken_ships: &BTreeSet<ShipId>,
     map: &DefaultMap,
     params: &Params,
 ) -> Result<(), Rejection> {
-    if sunken_ships.contains(&target) {
+    if ship_positions.get(&target).is_none() {
         return Err(Rejection::TargetHasSunk);
     }
 
-    let Some(&shooter_cell) = ship_positions.get(&ship) else {
-        panic!("Bombard Action with a non-existing shooter ship");
+    let Some(&Some(shooter_cell)) = ship_positions.get(&ship) else {
+        panic!("Bombard Action with a sunk or non-existing shooter ship");
     };
 
-    let Some(&target_cell) = ship_positions.get(&target) else {
-        panic!("Bombard Action with a non-existing target ship");
-    };
+    if let Some(&target_position) = ship_positions.get(&target) {
+        if let Some(target_cell) = target_position {
+            if !visible(map, shooter_cell, target_cell, params.vision_range) {
+                return Err(Rejection::NotVisible);
+            }
 
-    if !visible(map, shooter_cell, target_cell, params.vision_range) {
-        return Err(Rejection::NotVisible);
+            if shooter_cell.distance(target_cell) > params.bombard_range {
+                return Err(Rejection::OutOfRange);
+            }
+
+            Ok(())
+        } else {
+            Err(Rejection::TargetHasSunk)
+        }
+    } else {
+        panic!("Target does not exist");
     }
-
-    if shooter_cell.distance(target_cell) > params.bombard_range {
-        return Err(Rejection::OutOfRange);
-    }
-
-    Ok(())
 }
