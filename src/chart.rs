@@ -1,4 +1,5 @@
 mod generation;
+mod validation;
 
 use clues::Clue;
 use conformance::{Chart, GenErrItem, GenError};
@@ -6,27 +7,267 @@ use generation::{
     check_connected_water, choose_treasure, create_islands, generate_cliffs, generate_islands, generate_rocks,
     plain_water_map,
 };
+use std::collections::{BTreeMap, BTreeSet};
+use validation::{validate_ask_clue, validate_moor, validate_move};
 
-use geometry::{Cell, DefaultMap, Map};
-use islandtrait::island::Island;
+use crate::chart::validation::{
+    validate_accept_alliance, validate_bombard, validate_break_alliance, validate_propose_alliance,
+};
+use geometry::{Cell, DefaultMap, Map, Terrain, visible};
+use islandtrait::island::{Island, IslandResponse};
 use messages::harness_prelude::{Action, Outcome};
-use rand::SeedableRng;
 use rand::rngs::StdRng;
-use shared::{Params, Round, Seed, ShipId};
-use views::{Rejection, Report, ShipView, SpectatorView};
+use rand::{Rng, SeedableRng};
+use shared::{IslandId, Params, Round, Seed, ShipId};
+use views::{Event, Rejection, Report, ShipView, SpectatorView};
+use wind::wind_at;
 
 pub struct ZevChart {
+    // Generation
+    params: Params,
     map: DefaultMap,
     treasure_cell: Cell,
-    islands: Vec<Box<dyn Island>>,
-    outcome: Option<Outcome>,
-    params: Params,
-    round: Round,
+    islands: BTreeMap<IslandId, Box<dyn Island>>,
     weather_seed: Seed,
+    current_round: Round,
+
+    // Validate
+    // TODO: Change this to be a unique Map between ShipIds and some struct holding the info
+    ship_positions: BTreeMap<ShipId, Option<Cell>>,
+    ship_hulls: BTreeMap<ShipId, u32>,
+    alliances: BTreeMap<ShipId, ShipId>,
+    proposals: BTreeMap<ShipId, ShipId>,
+    declarations: Vec<(ShipId, Cell)>,
+
+    // Clue management
+    ship_clues: BTreeMap<ShipId, BTreeSet<Clue>>,
+    island_clues: BTreeSet<Clue>,
+    sunk_records: BTreeMap<ShipId, (Round, usize)>,
+
+    // Pending action for reports
+    // This field gets filled by the `apply` method.
+    // It gets read and reset by the `advance_round` method.
+    pending_reports: Vec<Report>,
+}
+
+#[derive(Debug)]
+pub struct ZevChartValidatedAction {
+    ship: ShipId,
+    action: Action,
+}
+
+impl ZevChart {
+    fn get_broadcast() -> BTreeSet<ShipId> {
+        let mut recipients: BTreeSet<ShipId> = BTreeSet::new();
+        for ship_id in 0_u8..6 {
+            recipients.insert(ShipId(ship_id));
+        }
+        recipients
+    }
+
+    fn get_single_recipient(ship: ShipId) -> BTreeSet<ShipId> {
+        let mut recipients: BTreeSet<ShipId> = BTreeSet::new();
+        recipients.insert(ship);
+        recipients
+    }
+
+    fn leave_if_moored(&mut self, ship: ShipId) {
+        if let Some((_, island)) = self.islands.iter_mut().find(|(_, island)| island.is_moored(ship)) {
+            island.leave_berth(ship);
+        }
+    }
+
+    fn sink(&mut self, ship: ShipId, by: Option<ShipId>) {
+        // Set ship's position to None
+        self.ship_positions.insert(ship, None);
+
+        // Remove any alliance proposal involving the ship
+        self.proposals.retain(|k, v| *v != ship && *k != ship);
+
+        // Break any alliance involving the ship
+        // TODO: Check whether it should be reported as a BreakAlliance Event or just shown in the ShipView
+        self.alliances.retain(|k, v| *v != ship && *k != ship);
+
+        self.leave_if_moored(ship);
+
+        let clues = self.ship_clues.remove(&ship).unwrap_or_default();
+        let full = clues.intersection(&self.island_clues).count();
+        self.sunk_records.insert(ship, (self.current_round, full));
+
+        if let Some(killer) = by {
+            self.ship_clues.entry(killer).or_default().extend(clues.iter().copied());
+            self.pending_reports.push(Report {
+                to: Self::get_single_recipient(killer),
+                event: Event::Inherited { from: ship, clues },
+            });
+        }
+
+        self.pending_reports.push(Report {
+            to: Self::get_single_recipient(ship),
+            event: Event::Sunk { ship, by },
+        });
+    }
+
+    fn observers(&self, cell: Cell) -> BTreeSet<ShipId> {
+        self.ship_positions
+            .iter()
+            .filter(|(id, position_option)| {
+                if let Some(position) = position_option {
+                    if visible(self.map(), *position, cell, self.params.vision_range) {
+                        return true;
+                    }
+
+                    if let Some(ally) = self.alliances.get(id)
+                        && let Some(&ally_position_option) = self.ship_positions.get(ally)
+                        && let Some(ally_position) = ally_position_option
+                        && visible(self.map(), ally_position, cell, self.params.vision_range)
+                    {
+                        return true;
+                    }
+                }
+
+                false
+            })
+            .map(|(&id, _)| id)
+            .collect()
+    }
+
+    fn apply_move(&mut self, ship: ShipId, to: Cell) {
+        self.leave_if_moored(ship);
+        self.ship_positions.insert(ship, Some(to));
+        // Check rocks were struck
+        if matches!(self.map.terrain(to), Some(Terrain::Rock)) {
+            self.pending_reports.push(Report {
+                to: Self::get_single_recipient(ship),
+                event: Event::StruckRock { ship },
+            });
+
+            // If a rock gets struck, half the ship's hull
+            if let Some(&former_hull_health) = self.ship_hulls.get(&ship) {
+                let new_hull_health = former_hull_health.saturating_sub(self.params.hull_strength.div_ceil(2));
+                self.ship_hulls.insert(ship, new_hull_health);
+
+                // If a ship's hull reaches 0, then it is sunk
+                if new_hull_health == 0 {
+                    self.sink(ship, None);
+                }
+            } else {
+                panic!("Validated Move action for a non existing ship");
+            }
+        }
+    }
+
+    fn apply_moor(&mut self, ship: ShipId, island: IslandId) {
+        self.leave_if_moored(ship);
+
+        if let Some(target_island) = self.islands.get_mut(&island) {
+            target_island.moor(ship);
+            self.pending_reports.push(Report {
+                to: Self::get_single_recipient(ship),
+                event: Event::Moored { island },
+            });
+        } else {
+            panic!("Validated Moor Action has a non existing target");
+        }
+    }
+
+    fn apply_ask_clue(&mut self, ship: ShipId) {
+        if let Some((island_id, island)) = self.islands.iter_mut().find(|(_, island)| island.is_moored(ship)) {
+            let answer = island.ask_clue(ship);
+            if let IslandResponse::Respond(clue) = &answer {
+                self.ship_clues.entry(ship).or_default().insert(*clue);
+            }
+            self.pending_reports.push(Report {
+                to: Self::get_single_recipient(ship),
+                event: Event::Answered {
+                    island: *island_id,
+                    answer,
+                },
+            });
+        } else {
+            panic!("Validated AskClue Action has a non existing target");
+        }
+    }
+
+    fn apply_bombard(&mut self, ship: ShipId, target: ShipId) {
+        let Some(&Some(target_position)) = self.ship_positions.get(&target) else {
+            panic!("Validated Bombard action has a sunk or non-existing target");
+        };
+
+        let mut witnesses = self.observers(target_position);
+        witnesses.insert(target);
+        self.pending_reports.push(Report {
+            to: witnesses,
+            event: Event::Fired { by: ship, target },
+        });
+
+        let Some(hull) = self.ship_hulls.get_mut(&target) else {
+            panic!("Target ship has no hull entry");
+        };
+
+        *hull = hull.saturating_sub(self.params.bombard_damage);
+        let hull_left = *hull;
+
+        self.pending_reports.push(Report {
+            to: Self::get_single_recipient(ship),
+            event: Event::Hit { target, hull_left },
+        });
+
+        if hull_left == 0 {
+            self.sink(target, Some(ship));
+        }
+    }
+
+    fn apply_accept_alliance(&mut self, ship: ShipId, proposer: ShipId) {
+        self.proposals.remove(&proposer);
+        self.proposals.remove(&ship);
+        self.alliances.insert(proposer, ship);
+        self.alliances.insert(ship, proposer);
+
+        self.pending_reports.push(Report {
+            to: Self::get_broadcast(),
+            event: Event::AllianceFormed {
+                proposer,
+                accepter: ship,
+            },
+        });
+    }
+
+    fn apply_break_alliance(&mut self, ship: ShipId) {
+        if let Some(former_ally) = self.alliances.remove(&ship) {
+            self.alliances.remove(&former_ally);
+
+            self.pending_reports.push(Report {
+                to: Self::get_broadcast(),
+                event: Event::AllianceBroken {
+                    by: ship,
+                    with: former_ally,
+                },
+            });
+        } else {
+            panic!("Ship was never allied in the first place");
+        }
+    }
+
+    fn apply_declare(&mut self, ship: ShipId) {
+        if let Some(&Some(position)) = self.ship_positions.get(&ship) {
+            self.declarations.push((ship, position));
+            self.pending_reports.push(Report {
+                to: Self::get_broadcast(),
+                event: Event::Declared { ship, cell: position },
+            });
+        } else {
+            panic!("Non-existing or sunk ship tried to declare");
+        }
+    }
+
+    fn apply_propose_alliance(&mut self, ship: ShipId, to: ShipId) {
+        self.proposals.insert(ship, to);
+    }
 }
 
 impl Chart for ZevChart {
-    type ValidatedAction = ();
+    type ValidatedAction = ZevChartValidatedAction;
 
     fn generate(seed: Seed, params: &Params) -> Result<Self, GenError> {
         let mut rng = StdRng::seed_from_u64(seed);
@@ -56,36 +297,126 @@ impl Chart for ZevChart {
 
         let islands = create_islands(&mut rng, params.island_count, &current, treasure_cell, seed, params)?;
 
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(&seed.to_le_bytes());
-        let mut out = [0u8; 8];
-        out.copy_from_slice(&hasher.finalize().as_bytes()[..8]);
-        let weather_seed = u64::from_le_bytes(out);
+        let mut initial_ship_positions: BTreeMap<ShipId, Option<Cell>> = BTreeMap::new();
+        let mut initial_ship_hulls: BTreeMap<ShipId, u32> = BTreeMap::new();
+
+        // Clippy suggestion, it works :/
+        for (ship_id, corner) in (0_u8..).zip(current.corners()) {
+            initial_ship_positions.insert(ShipId(ship_id), Some(corner));
+            initial_ship_hulls.insert(ShipId(ship_id), params.hull_strength);
+        }
+
+        let weather_seed = rng.next_u64();
 
         Ok(Self {
+            params: *params,
             map: current,
             treasure_cell,
             islands,
-            outcome: None,
-            params: params.clone(),
-            round: 1,
             weather_seed,
+            current_round: 1,
+            ship_positions: initial_ship_positions,
+            alliances: BTreeMap::new(),
+            proposals: BTreeMap::new(),
+            ship_hulls: initial_ship_hulls,
+            pending_reports: Vec::new(),
+            ship_clues: BTreeMap::new(),
+            island_clues: BTreeSet::new(),
+            sunk_records: BTreeMap::new(),
+            declarations: Vec::new(),
         })
     }
 
     fn validate(&self, ship: ShipId, action: &Action) -> Result<Self::ValidatedAction, Rejection> {
-        todo!()
+        match action {
+            Action::Move { to } => {
+                let wind_dir = wind_at(self.weather_seed, self.current_round);
+                validate_move(ship, &self.ship_positions, *to, &self.map, wind_dir)?;
+            }
+            Action::Moor { island } => {
+                validate_moor(ship, &self.ship_positions, *island, &self.map, &self.islands)?;
+            }
+            Action::AskClue => {
+                validate_ask_clue(ship, &self.islands)?;
+            }
+            Action::Bombard { target } => {
+                validate_bombard(ship, &self.ship_positions, *target, &self.map, &self.params)?;
+            }
+            Action::ProposeAlliance { to } => {
+                validate_propose_alliance(ship, &self.alliances, *to, &self.ship_positions)?;
+            }
+            Action::AcceptAlliance { proposer } => {
+                validate_accept_alliance(ship, &self.alliances, &self.proposals, *proposer)?;
+            }
+            Action::BreakAlliance => {
+                validate_break_alliance(ship, &self.alliances)?;
+            }
+            Action::Declare | Action::Hold => {}
+            _ => {
+                panic!("Unsupported action type")
+            }
+        }
+
+        Ok(Self::ValidatedAction { ship, action: *action })
     }
 
     fn apply(&mut self, action: Self::ValidatedAction) {
-        todo!()
+        let (ship, validated_action) = (action.ship, action.action);
+
+        match validated_action {
+            // Possible reports: StruckRock, Sunk
+            Action::Move { to } => {
+                self.apply_move(ship, to);
+            }
+            // Possible reports: Moored
+            Action::Moor { island } => {
+                self.apply_moor(ship, island);
+            }
+            // Possible reports: Answered
+            Action::AskClue => {
+                self.apply_ask_clue(ship);
+            }
+            // Possible reports: Fired, Hit, Miss, Sunk
+            Action::Bombard { target } => {
+                self.apply_bombard(ship, target);
+            }
+            // Possible reports:
+            // ISSUE: Missing Event type for communicating that there's an incoming proposal, an Event would go stale though,
+            // so the best solution would be to convey this info inside ShipView.
+            Action::ProposeAlliance { to } => {
+                self.apply_propose_alliance(ship, to);
+            }
+            // Possible reports: AllianceFormed
+            // Alliances are public, so everybody gets notified
+            Action::AcceptAlliance { proposer } => {
+                self.apply_accept_alliance(ship, proposer);
+            }
+            // Possible reports: AllianceBroken
+            // Alliances are public, so everybody get notified
+            Action::BreakAlliance => {
+                self.apply_break_alliance(ship);
+            }
+            // Possible reports: Declared
+            // Declarations are public
+            Action::Declare => {
+                self.apply_declare(ship);
+            }
+            Action::Hold => {}
+            _ => {
+                panic!("Unsupported action type");
+            }
+        }
     }
 
     fn advance_round(&mut self) -> Vec<Report> {
+        // Dispatch pending_reports and emptying the pending_reports buffer
+        // Call advance_round on every Island
+        // Call services for every moored ship
+        // Increment current_round field
         todo!()
     }
 
-    fn view_for(&self, ship: ShipId) -> Option<ShipView> {
+    fn view_for(&self, _ship: ShipId) -> Option<ShipView> {
         todo!()
     }
 
@@ -103,6 +434,7 @@ impl Chart for ZevChart {
 
     fn map(&self) -> &impl Map {
         // Make the compiler shut up as todo!() does not work in this instance
+        // Remove this when merging
         &self.map
     }
 
@@ -114,11 +446,15 @@ impl Chart for ZevChart {
         self.round.clone()
     }
 
-    fn is_sunken(&self, ship_id: ShipId) -> bool {
+    fn is_sunken(&self, _ship_id: ShipId) -> bool {
         todo!()
     }
 
     fn learn(&mut self, to: ShipId, clues: &[Clue]) {
-        todo!()
+        if let Some(&Some(_)) = self.ship_positions.get(&to) {
+            for clue in clues {
+                self.ship_clues.entry(to).or_default().insert(*clue);
+            }
+        }
     }
 }
