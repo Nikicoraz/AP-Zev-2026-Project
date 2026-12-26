@@ -22,7 +22,7 @@ pub fn validate_move(
 
     // If the position of the ship is unavailable, nothing can be done
     let Some(from) = ship_positions.get(&ship) else {
-        panic!("Move Action for a non-existing or sunken ship");
+        panic!("Move Action for a non-existing");
     };
 
     // Check whether the target cell is a neighbour of the current ship's position
@@ -76,7 +76,7 @@ pub fn validate_moor(
 ) -> Result<(), Rejection> {
     // If the position of the ship is unavailable, nothing can be done
     let Some(ship_position) = ship_positions.get(&ship) else {
-        panic!("Move Action for a non-existing or sunken ship");
+        panic!("Move Action for a non-existing ship");
     };
 
     // Check if the ship is adjacent to an island cell having the same IslandId.
@@ -90,8 +90,8 @@ pub fn validate_moor(
             });
 
     if !is_adjacent_to_target_island {
-        // ISSUE: Missing Rejection variant for this scenario.
-        return Err(Rejection::NoBerth);
+        // ISSUE: Missing Rejection variant for this scenario or if it's not, then it is not clear which one to use.
+        return Err(Rejection::NotANeighbour);
     }
 
     // Check the island's answer to the moor request.
@@ -174,11 +174,11 @@ pub fn validate_bombard(
     }
 
     let Some(&shooter_cell) = ship_positions.get(&ship) else {
-        panic!(" Bombard Action with a non-existing or sunken target ship");
+        panic!("Bombard Action with a non-existing shooter ship");
     };
 
-    let Some(&target_cell) = ship_positions.get(&ship) else {
-        panic!("Bombard Action with a non-existing or sunken target ship");
+    let Some(&target_cell) = ship_positions.get(&target) else {
+        panic!("Bombard Action with a non-existing target ship");
     };
 
     if !visible(map, shooter_cell, target_cell, params.vision_range) {

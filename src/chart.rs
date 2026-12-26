@@ -37,6 +37,7 @@ pub struct ZevChart {
     ship_hulls: BTreeMap<ShipId, u32>,
     alliances: BTreeMap<ShipId, ShipId>,
     proposals: BTreeMap<ShipId, ShipId>,
+    declarations: Vec<(ShipId, Cell)>,
 
     // Pending action for reports
     // This field gets filled by the `apply` method.
@@ -105,10 +106,12 @@ impl Chart for ZevChart {
             proposals: BTreeMap::new(),
             ship_hulls: initial_ship_hulls,
             pending_reports: Vec::new(),
+            declarations: Vec::new(),
         })
     }
 
     fn validate(&self, ship: ShipId, action: &Action) -> Result<Self::ValidatedAction, Rejection> {
+        // TODO: Check everytime if the action ship or the target ship is sunk, passing sunken_ships to validate methods
         match action {
             Action::Move { to } => {
                 let wind_dir = wind_at(self.weather_seed, self.current_round);
@@ -215,10 +218,71 @@ impl Chart for ZevChart {
                 }
             }
             Action::Bombard { .. } => {}
-            Action::ProposeAlliance { .. } => {}
-            Action::AcceptAlliance { .. } => {}
-            Action::BreakAlliance => {}
-            Action::Declare => {}
+            // Possible reports:
+            // ISSUE: Missing Event type for communicating that there's an incoming proposal, an Event would go stale though,
+            // so the best solution would be to convey this info inside ShipView.
+            Action::ProposeAlliance { to } => {
+                self.proposals.insert(ship, to);
+            }
+            // Possible reports: AllianceFormed
+            // Alliances are public, so everybody get notified
+            Action::AcceptAlliance { proposer } => {
+                self.proposals.remove(&proposer);
+                self.alliances.insert(proposer, ship);
+                self.alliances.insert(ship, proposer);
+
+                let mut recipients: BTreeSet<ShipId> = BTreeSet::new();
+                for (ship_id, _) in (0_u8..).zip(self.map().corners()) {
+                    recipients.insert(ShipId(ship_id));
+                }
+
+                self.pending_reports.push(Report {
+                    to: recipients,
+                    event: Event::AllianceFormed {
+                        proposer,
+                        accepter: ship,
+                    },
+                });
+            }
+            // Possible reports: AllianceBroken
+            // Alliances are public, so everybody get notified
+            Action::BreakAlliance => {
+                if let Some(former_ally) = self.alliances.remove(&ship) {
+                    self.alliances.remove(&former_ally);
+
+                    let mut recipients: BTreeSet<ShipId> = BTreeSet::new();
+                    for (ship_id, _) in (0_u8..).zip(self.map().corners()) {
+                        recipients.insert(ShipId(ship_id));
+                    }
+
+                    self.pending_reports.push(Report {
+                        to: recipients,
+                        event: Event::AllianceBroken {
+                            by: ship,
+                            with: former_ally,
+                        },
+                    });
+                } else {
+                    panic!("Ship was never allied in the first place");
+                }
+            }
+            // Possible reports: Declared
+            // Declarations are public
+            Action::Declare => {
+                if let Some(&position) = self.ship_positions.get(&ship) {
+                    self.declarations.push((ship, position));
+                    let mut recipients: BTreeSet<ShipId> = BTreeSet::new();
+                    for (ship_id, _) in (0_u8..).zip(self.map().corners()) {
+                        recipients.insert(ShipId(ship_id));
+                    }
+                    self.pending_reports.push(Report {
+                        to: recipients,
+                        event: Event::Declared { ship, cell: position },
+                    });
+                } else {
+                    panic!("Non-existing ship tried to declare");
+                }
+            }
             Action::Hold => {}
             _ => {
                 panic!("Unsupported action type");
