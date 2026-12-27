@@ -258,6 +258,12 @@ impl ZevChart {
                 to: Self::get_broadcast(),
                 event: Event::Declared { ship, cell: position },
             });
+            if position == self.treasure_cell {
+                self.outcome = Some(Outcome::Declared {
+                    winner: ship,
+                    treasure: position,
+                });
+            }
         } else {
             panic!("Non-existing or sunk ship tried to declare");
         }
