@@ -179,7 +179,10 @@ impl ZevChart {
             }
             self.pending_reports.push(Report {
                 to: Self::get_single_recipient(ship),
-                event: Event::Answered { island: *island_id, answer },
+                event: Event::Answered {
+                    island: *island_id,
+                    answer,
+                },
             });
         } else {
             panic!("Validated AskClue Action has a non existing target");
@@ -247,7 +250,7 @@ impl ZevChart {
     }
 
     fn apply_declare(&mut self, ship: ShipId) {
-        if let Some(&Some(position)) = self.ship_positions.get(&ship)  {
+        if let Some(&Some(position)) = self.ship_positions.get(&ship) {
             self.declarations.push((ship, position));
             self.pending_reports.push(Report {
                 to: Self::get_broadcast(),
@@ -337,13 +340,7 @@ impl Chart for ZevChart {
                 validate_ask_clue(ship, &self.islands)?;
             }
             Action::Bombard { target } => {
-                validate_bombard(
-                    ship,
-                    &self.ship_positions,
-                    *target,
-                    &self.map,
-                    &self.params,
-                )?;
+                validate_bombard(ship, &self.ship_positions, *target, &self.map, &self.params)?;
             }
             Action::ProposeAlliance { to } => {
                 validate_propose_alliance(ship, &self.alliances, *to, &self.ship_positions)?;
