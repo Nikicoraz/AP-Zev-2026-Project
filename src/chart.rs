@@ -446,8 +446,8 @@ impl Chart for ZevChart {
         todo!()
     }
 
-    fn is_sunken(&self, _ship_id: ShipId) -> bool {
-        todo!()
+    fn is_sunken(&self, ship_id: ShipId) -> bool {
+        matches!(self.ship_positions.get(&ship_id), Some(&Some(_)))
     }
 
     fn learn(&mut self, to: ShipId, clues: &[Clue]) {
