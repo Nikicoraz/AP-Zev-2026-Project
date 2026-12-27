@@ -15,7 +15,7 @@ use crate::chart::validation::{
     validate_accept_alliance, validate_bombard, validate_break_alliance, validate_propose_alliance,
 };
 use geometry::{Cell, DefaultMap, Map, Terrain, visible};
-use islandtrait::island::{Island, IslandResponse};
+use islandtrait::island::{Island, IslandResponse, OptionalServiceResponse};
 use messages::harness_prelude::{Action, Outcome, ShipStanding};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -473,7 +473,7 @@ impl Chart for ZevChart {
         // Call advance_round on every Island
         // Call services for every moored ship
         // Increment current_round field
-        let pending_reports = std::mem::take(&mut self.pending_reports);
+        let mut pending_reports = std::mem::take(&mut self.pending_reports);
 
         if self.outcome.is_some() {
             return pending_reports;
@@ -482,11 +482,41 @@ impl Chart for ZevChart {
         self.current_round += 1;
 
         // Give every island its turn
-        for island in self.islands.values_mut() {
+        for (&islandid, island) in &mut self.islands {
             island.round_advance(self.current_round.clone());
-        }
 
-        // TODO: Call services for every moored ship
+            for ship in (0u8..6).map(ShipId) {
+                if !island.is_moored(ship) {
+                    continue;
+                }
+
+                if let OptionalServiceResponse::Accepted(points) = island.repair_hull(ship)
+                    && let Some(hull) = self.ship_hulls.get_mut(&ship)
+                {
+                    let healed = hull.saturating_add(points).min(self.params.hull_strength);
+                    if healed > *hull {
+                        *hull = healed;
+                        pending_reports.push(Report {
+                            to: Self::get_single_recipient(ship),
+                            event: Event::Repaired {
+                                island: islandid,
+                                hull: healed,
+                            },
+                        });
+                    }
+                }
+
+                if let OptionalServiceResponse::Accepted(history) = island.ask_history(ship) {
+                    pending_reports.push(Report {
+                        to: Self::get_single_recipient(ship),
+                        event: Event::Visitors {
+                            island: islandid,
+                            visits: history,
+                        },
+                    });
+                }
+            }
+        }
 
         // Check whether all ships are sunk
         let all_sunken = (0u8..=5).all(|i| self.is_sunken(ShipId(i)));
