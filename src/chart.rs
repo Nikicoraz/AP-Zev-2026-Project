@@ -579,6 +579,7 @@ impl Chart for ZevChart {
         SpectatorView {
             ship_position: Box::new(positions),
             ship_views: Box::new(views),
+            // BUG: Possible bug that might get the empty vector
             events: self.pending_reports.clone(),
         }
     }
