@@ -40,7 +40,6 @@ pub struct ZevChart {
     alliances: BTreeMap<ShipId, ShipId>,
     proposals: BTreeMap<ShipId, ShipId>,
     declarations: Vec<(ShipId, Cell)>,
-    statuses: [ShipStatus; 6],
 
     // Clue management
     ship_clues: BTreeMap<ShipId, BTreeSet<Clue>>,
@@ -270,11 +269,25 @@ impl ZevChart {
 
     // Position of a ship afloat, None if sunk
     fn position_of(&self, id: ShipId) -> Option<Cell> {
-        match self.statuses.get(id.index())? {
-            ShipStatus::Afloat { position, .. } => Some(*position),
-            ShipStatus::Sunk { .. } => None,
-        }
+        self.ship_positions.get(&id).copied().flatten()
     }
+
+    fn status_of(&self, ship: ShipId) -> Option<ShipStatus> {
+        if let Some(&(sunk_round, full)) = self.sunk_records.get(&ship) {
+            return Some(ShipStatus::Sunk {
+                sunk_round,
+                full_strength_clues_at_sinking: full,
+            });
+        }
+        Some(ShipStatus::Afloat {
+            position: self.position_of(ship)?,
+            hull: *self.ship_hulls.get(&ship)?,
+            moored: self.islands.values().any(|i| i.is_moored(ship)),
+            ally: self.alliances.get(&ship).copied(),
+            owned_clues: self.ship_clues.get(&ship).cloned().unwrap_or_default(),
+        })
+    }
+
     fn ranking(&self) -> [ShipStanding; 6] {
         let mut ranking = [0, 1, 2, 3, 4, 5].map(|i| self.standing(ShipId(i)));
         ranking.sort_by_key(|s| (std::cmp::Reverse(s.full_clues), s.ship));
@@ -370,7 +383,6 @@ impl Chart for ZevChart {
             island_clues: BTreeSet::new(),
             sunk_records: BTreeMap::new(),
             declarations: Vec::new(),
-            statuses,
         })
     }
 
@@ -489,13 +501,13 @@ impl Chart for ZevChart {
     }
 
     fn view_for(&self, ship: ShipId) -> Option<ShipView> {
-        let status = self.statuses.get(ship.index())?;
+        let status = self.status_of(ship)?;
         let vision = self.params.vision_range;
 
         let positions = match status {
             ShipStatus::Afloat { position, ally, .. } => {
-                let own = *position;
-                let ally = *ally;
+                let own = position;
+                let ally = ally;
                 let ally_pos = ally.and_then(|a| self.position_of(a));
 
                 ShipInformation::from_fn(|id| {
@@ -523,7 +535,7 @@ impl Chart for ZevChart {
     }
 
     fn spectator_view(&self) -> SpectatorView {
-        let positions = ShipInformation::from_fn(|id| match &self.statuses[id.index()] {
+        let positions = ShipInformation::from_fn(|id| match &&self.status_of(id)? {
             ShipStatus::Afloat { position, .. } => Some(*position),
             ShipStatus::Sunk { .. } => None,
         });
