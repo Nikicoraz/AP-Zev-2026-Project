@@ -491,7 +491,7 @@ impl Chart for ZevChart {
             self.outcome = Some(Outcome::AllSunk {
                 ranking: self.ranking(),
             });
-        } else if self.current_round >= self.params.round_cap {
+        } else if self.current_round > self.params.round_cap {
             self.outcome = Some(Outcome::RoundCap {
                 ranking: self.ranking(),
             });
