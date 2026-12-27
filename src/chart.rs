@@ -363,14 +363,6 @@ impl Chart for ZevChart {
         }
 
         let weather_seed = rng.next_u64();
-        let corners = current.corners();
-        let statuses: [ShipStatus; 6] = std::array::from_fn(|i| ShipStatus::Afloat {
-            position: corners[i],
-            hull: params.hull_strength,
-            moored: false,
-            ally: None,
-            owned_clues: BTreeSet::new(),
-        });
 
         Ok(Self {
             params: *params,
