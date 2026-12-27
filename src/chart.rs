@@ -8,6 +8,7 @@ use generation::{
     plain_water_map,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Debug;
 use validation::{validate_ask_clue, validate_moor, validate_move};
 
 use crate::chart::validation::{
@@ -19,7 +20,7 @@ use messages::harness_prelude::{Action, Outcome};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use shared::{IslandId, Params, Round, Seed, ShipId};
-use views::{Event, Rejection, Report, ShipView, SpectatorView};
+use views::{EntityId, Event, KeyedSource, Rejection, Report, ShipStatus, ShipView, SpectatorView};
 use wind::wind_at;
 
 pub struct ZevChart {
@@ -38,6 +39,7 @@ pub struct ZevChart {
     alliances: BTreeMap<ShipId, ShipId>,
     proposals: BTreeMap<ShipId, ShipId>,
     declarations: Vec<(ShipId, Cell)>,
+    statuses: [ShipStatus; 6],
 
     // Clue management
     ship_clues: BTreeMap<ShipId, BTreeSet<Clue>>,
@@ -264,6 +266,14 @@ impl ZevChart {
     fn apply_propose_alliance(&mut self, ship: ShipId, to: ShipId) {
         self.proposals.insert(ship, to);
     }
+
+    // Position of a ship afloat, None if sunk
+    fn position_of(&self, id: ShipId) -> Option<Cell> {
+        match self.statuses.get(id.index())? {
+            ShipStatus::Afloat { position, .. } => Some(*position),
+            ShipStatus::Sunk { .. } => None,
+        }
+    }
 }
 
 impl Chart for ZevChart {
@@ -307,6 +317,14 @@ impl Chart for ZevChart {
         }
 
         let weather_seed = rng.next_u64();
+        let corners = current.corners();
+        let statuses: [ShipStatus; 6] = std::array::from_fn(|i| ShipStatus::Afloat {
+            position: corners[i],
+            hull: params.hull_strength,
+            moored: false,
+            ally: None,
+            owned_clues: BTreeSet::new(),
+        });
 
         Ok(Self {
             params: *params,
@@ -324,6 +342,7 @@ impl Chart for ZevChart {
             island_clues: BTreeSet::new(),
             sunk_records: BTreeMap::new(),
             declarations: Vec::new(),
+            statuses,
         })
     }
 
@@ -413,15 +432,60 @@ impl Chart for ZevChart {
         // Call advance_round on every Island
         // Call services for every moored ship
         // Increment current_round field
-        todo!()
+        let reports = Vec::new();
+
+        // todo: lots of stuff
+
+        self.pending_reports.clone_from(&reports);
+        reports
     }
 
-    fn view_for(&self, _ship: ShipId) -> Option<ShipView> {
-        todo!()
+    fn view_for(&self, ship: ShipId) -> Option<ShipView> {
+        let status = self.statuses.get(ship.index())?;
+        let vision = self.params.vision_range;
+
+        let positions = match status {
+            ShipStatus::Afloat { position, ally, .. } => {
+                let own = *position;
+                let ally = *ally;
+                let ally_pos = ally.and_then(|a| self.position_of(a));
+
+                ShipInformation::from_fn(|id| {
+                    if id == ship {
+                        return Some(own);
+                    }
+
+                    let target = self.position_of(id)?; // sunken ships are never shown
+                    if Some(id) == ally {
+                        // shows the ally
+                        return Some(target);
+                    }
+                    let seen_by_current = visible(&self.map, own, target, vision);
+                    let seen_by_ally = ally_pos.is_some_and(|a| visible(&self.map, a, target, vision));
+                    (seen_by_current || seen_by_ally).then_some(target)
+                })
+            }
+            ShipStatus::Sunk { .. } => ShipInformation::from_fn(|_| None),
+        };
+
+        Some(ShipView {
+            ship_position: Box::new(positions),
+            ship_status: status.clone(),
+        })
     }
 
     fn spectator_view(&self) -> SpectatorView {
-        todo!()
+        let positions = ShipInformation::from_fn(|id| match &self.statuses[id.index()] {
+            ShipStatus::Afloat { position, .. } => Some(*position),
+            ShipStatus::Sunk { .. } => None,
+        });
+        let views = ShipInformation::from_fn(|id| self.view_for(id));
+
+        SpectatorView {
+            ship_position: Box::new(positions),
+            ship_views: Box::new(views),
+            events: self.pending_reports.clone(),
+        }
     }
 
     fn outcome(&self) -> Option<Outcome> {
@@ -456,5 +520,31 @@ impl Chart for ZevChart {
                 self.ship_clues.entry(to).or_default().insert(*clue);
             }
         }
+    }
+}
+
+#[derive(Debug)]
+struct ShipInformation<T> {
+    slots: [Option<T>; 6],
+}
+
+impl<T> ShipInformation<T> {
+    fn from_fn(mut f: impl FnMut(ShipId) -> Option<T>) -> Self {
+        Self {
+            slots: std::array::from_fn(|i| f(ShipId::from_index(i))),
+        }
+    }
+}
+
+impl<T: Debug + Send> KeyedSource for ShipInformation<T> {
+    type Key = ShipId;
+    type Value = Option<T>;
+
+    fn iter(&self) -> Box<dyn Iterator<Item = (Self::Key, &Self::Value)> + '_> {
+        Box::new(self.slots.iter().enumerate().map(|(i, v)| (ShipId::from_index(i), v)))
+    }
+
+    fn get(&self, key: ShipId) -> &Option<T> {
+        &self.slots[key.index()]
     }
 }
