@@ -304,7 +304,7 @@ impl ZevChart {
         if let Some(&(round, count)) = self.sunk_records.get(&ship) {
             return ShipStanding {
                 ship,
-                full_clues: u8::try_from(count).unwrap_or(u8::MIN),
+                full_clues: u8::try_from(count).unwrap_or(u8::MAX),
                 sunk_round: Some(round),
             };
         }
@@ -385,6 +385,9 @@ impl Chart for ZevChart {
     }
 
     fn validate(&self, ship: ShipId, action: &Action) -> Result<Self::ValidatedAction, Rejection> {
+        if self.position_of(ship).is_none() {
+            return Err(Rejection::TargetHasSunk);
+        }
         match action {
             Action::Move { to } => {
                 let wind_dir = wind_at(self.weather_seed, self.current_round);
@@ -471,6 +474,10 @@ impl Chart for ZevChart {
         // Call services for every moored ship
         // Increment current_round field
         let pending_reports = std::mem::take(&mut self.pending_reports);
+
+        if self.outcome.is_some() {
+            return pending_reports;
+        }
 
         self.current_round += 1;
 
