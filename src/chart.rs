@@ -119,7 +119,7 @@ impl ZevChart {
                         return true;
                     }
 
-                    if let Some(ally) = self.alliances.get(id)
+                    if let Some(ally) = self.alliances.get(*id)
                         && let Some(&ally_position_option) = self.ship_positions.get(ally)
                         && let Some(ally_position) = ally_position_option
                         && visible(self.map(), ally_position, cell, self.params.vision_range)
