@@ -1,4 +1,5 @@
 mod generation;
+mod validation;
 
 use clues::Clue;
 use conformance::{Chart, GenErrItem, GenError};
@@ -6,23 +7,45 @@ use generation::{
     check_connected_water, choose_treasure, create_islands, generate_cliffs, generate_islands, generate_rocks,
     plain_water_map,
 };
+use std::collections::{BTreeMap, BTreeSet};
+use validation::{validate_ask_clue, validate_moor, validate_move};
 
+use crate::chart::validation::{
+    validate_accept_alliance, validate_bombard, validate_break_alliance, validate_propose_alliance,
+};
 use geometry::{Cell, DefaultMap, Map};
 use islandtrait::island::Island;
 use messages::harness_prelude::{Action, Outcome};
-use rand::SeedableRng;
 use rand::rngs::StdRng;
-use shared::{Params, Round, Seed, ShipId};
+use rand::{Rng, SeedableRng};
+use shared::{IslandId, Params, Round, Seed, ShipId};
 use views::{Rejection, Report, ShipView, SpectatorView};
+use wind::wind_at;
 
 pub struct ZevChart {
+    // Generation
+    params: Params,
     map: DefaultMap,
     treasure_cell: Cell,
-    islands: Vec<Box<dyn Island>>,
+    islands: BTreeMap<IslandId, Box<dyn Island>>,
+    weather_seed: Seed,
+    current_round: Round,
+
+    // Validate and apply
+    sunken_ships: BTreeSet<ShipId>,
+    ship_positions: BTreeMap<ShipId, Cell>,
+    alliances: BTreeMap<ShipId, ShipId>,
+    proposals: BTreeMap<ShipId, ShipId>,
+}
+
+#[derive(Debug)]
+pub struct ZevChartValidatedAction {
+    ship: ShipId,
+    action: Action,
 }
 
 impl Chart for ZevChart {
-    type ValidatedAction = ();
+    type ValidatedAction = ZevChartValidatedAction;
 
     fn generate(seed: Seed, params: &Params) -> Result<Self, GenError> {
         let mut rng = StdRng::seed_from_u64(seed);
@@ -52,15 +75,67 @@ impl Chart for ZevChart {
 
         let islands = create_islands(&mut rng, params.island_count, &current, treasure_cell, seed, params)?;
 
+        let mut initial_ship_positions: BTreeMap<ShipId, Cell> = BTreeMap::new();
+
+        // Clippy suggestion, it works :/
+        for (ship_id, corner) in (0_u8..).zip(current.corners()) {
+            initial_ship_positions.insert(ShipId(ship_id), corner);
+        }
+
+        let weather_seed = rng.next_u64();
+
         Ok(Self {
+            params: *params,
             map: current,
             treasure_cell,
             islands,
+            weather_seed,
+            current_round: 0,
+            sunken_ships: BTreeSet::new(),
+            ship_positions: initial_ship_positions,
+            alliances: BTreeMap::new(),
+            proposals: BTreeMap::new(),
         })
     }
 
     fn validate(&self, ship: ShipId, action: &Action) -> Result<Self::ValidatedAction, Rejection> {
-        todo!()
+        match action {
+            Action::Move { to } => {
+                let wind_dir = wind_at(self.weather_seed, self.current_round);
+                validate_move(ship, &self.ship_positions, *to, &self.map, wind_dir)?;
+            }
+            Action::Moor { island } => {
+                validate_moor(ship, &self.ship_positions, *island, &self.map, &self.islands)?;
+            }
+            Action::AskClue => {
+                validate_ask_clue(ship, &self.islands)?;
+            }
+            Action::Bombard { target } => {
+                validate_bombard(
+                    ship,
+                    &self.ship_positions,
+                    *target,
+                    &self.sunken_ships,
+                    &self.map,
+                    &self.params,
+                )?;
+            }
+            Action::ProposeAlliance { to } => {
+                validate_propose_alliance(ship, &self.alliances, *to, &self.sunken_ships)?;
+            }
+            Action::AcceptAlliance { proposer } => {
+                validate_accept_alliance(ship, &self.alliances, &self.proposals, *proposer)?;
+            }
+            Action::BreakAlliance => {
+                validate_break_alliance(ship, &self.alliances)?;
+            }
+            Action::Declare | Action::Hold => {}
+            _ => {
+                panic!("Unsupported action type")
+            }
+        }
+
+        Ok(Self::ValidatedAction { ship, action: *action })
     }
 
     fn apply(&mut self, action: Self::ValidatedAction) {
@@ -89,6 +164,7 @@ impl Chart for ZevChart {
 
     fn map(&self) -> &impl Map {
         // Make the compiler shut up as todo!() does not work in this instance
+        // Remove this when merging
         &self.map
     }
 
