@@ -15,3 +15,5 @@ shiptrait = { package = "ap-2026-common-code-shiptrait", git = "https://github.c
 islandtrait = { package = "ap-2026-common-code-islandtrait", git = "https://github.com/SharedCode-UniTn-AP-2026/Common_Code-AP_2026.git" }
 logging = { package = "ap-2026-common-code-logging", git = "https://github.com/SharedCode-UniTn-AP-2026/Common_Code-AP_2026.git" }
 rand = "0.10.4"
+num-integer = "0.1.47"
+blake3 = "1"

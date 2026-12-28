@@ -5,6 +5,8 @@ use crate::admiralty::Admiralty;
 use shared::{Params, TurnMode};
 
 mod admiralty;
+mod chart;
+mod dummy_island;
 
 fn main() {
     #[cfg(debug_assertions)]
