@@ -9,6 +9,8 @@ mod chart;
 mod dummy_island;
 
 fn main() {
+    let params = Params::default();
+
     #[cfg(debug_assertions)]
     let log_level = "DEBUG";
 
@@ -20,6 +22,6 @@ fn main() {
         Ok(_) => (),
     }
 
-    let admiralty = Admiralty::new(TurnMode::Sequential, Params::default(), 42);
+    let admiralty = Admiralty::new(TurnMode::Sequential, params, 42);
     admiralty.start_game();
 }

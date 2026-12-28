@@ -17,3 +17,16 @@ logging = { package = "ap-2026-common-code-logging", git = "https://github.com/S
 rand = "0.10.4"
 num-integer = "0.1.47"
 blake3 = "1"
+
+# TODO: Remove patch once the new Chart trait gets merged
+[patch."https://github.com/SharedCode-UniTn-AP-2026/Common_Code-AP_2026.git"]
+ap-2026-common-code-geometry = { path = "../Common_Code-AP_2026/src/geometry" }
+ap-2026-common-code-shared = { path = "../Common_Code-AP_2026/src/shared" }
+ap-2026-common-code-wind = { path = "../Common_Code-AP_2026/src/wind" }
+ap-2026-common-code-clues = { path = "../Common_Code-AP_2026/src/clues" }
+ap-2026-common-code-conformance = { path = "../Common_Code-AP_2026/src/conformance" }
+ap-2026-common-code-messages = { path = "../Common_Code-AP_2026/src/messages" }
+ap-2026-common-code-views = { path = "../Common_Code-AP_2026/src/views" }
+ap-2026-common-code-shiptrait = { path = "../Common_Code-AP_2026/src/shiptrait" }
+ap-2026-common-code-islandtrait = { path = "../Common_Code-AP_2026/src/islandtrait" }
+ap-2026-common-code-logging = { path = "../Common_Code-AP_2026/src/logging" }

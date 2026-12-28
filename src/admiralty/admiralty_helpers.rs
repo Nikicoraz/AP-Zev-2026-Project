@@ -1,17 +1,18 @@
-use crate::admiralty::logging_helper::fields_from_action;
-use crate::admiralty::{Admiralty, DummyShip};
-use geometry::{DefaultMap, Map};
+use crate::admiralty::dummy_ship::DummyShip;
+use crate::admiralty::logging::fields_from_action;
+use crate::admiralty::{Admiralty, ZevGameMap};
+use conformance::Chart;
 use logging::{LogContext, RoundScope, Source};
 use messages::harness_prelude::AdmiraltyToShip::Welcome;
 use messages::harness_prelude::{
-    Action, AdmiraltyChannelManager, AdmiraltyMessageManager, CartographerToAdmiralty, ShipChannelManager,
-    ShipToAdmiralty,
+    Action, AdmiraltyChannelManager, AdmiraltyMessageManager, AdmiraltyToShip, CartographerToAdmiralty, EndReason,
+    Outcome, ShipChannelManager, ShipToAdmiralty,
 };
 use shared::{Round, Seed, ShipId, TurnToken};
 use shiptrait::ship_trait::ShipTrait;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::thread;
-use views::{Event, Rejection, RoundError, ShipStatus};
+use views::{Rejection, RoundError, ShipStatus};
 
 impl Admiralty {
     pub(super) fn process_cartographer_message(&mut self, msg: CartographerToAdmiralty) {
@@ -54,11 +55,7 @@ impl Admiralty {
         Ok(())
     }
 
-    pub(super) fn process_ship_success(
-        &mut self,
-        id: ShipId,
-        msg: ShipToAdmiralty,
-    ) -> Result<BTreeMap<ShipId, Vec<Event>>, (Action, Rejection)> {
+    pub(super) fn process_ship_message(&mut self, id: ShipId, msg: ShipToAdmiralty) -> Result<(), (Action, Rejection)> {
         let ShipToAdmiralty::Submit {
             round,
             token,
@@ -69,7 +66,7 @@ impl Admiralty {
         self.round_and_token_check(token, round, id)
             .map_err(|_| (action, Rejection::RoundError))?;
 
-        // TODO: Should the ship play hold if the mail is rejected?
+        // TODO: Should the ship play hold if the mail is rejected? Like this it does
         self.poste
             .add_letter_vec(id, self.round, outbox)
             .map_err(|_| (action, Rejection::MailRefused))?;
@@ -77,54 +74,25 @@ impl Admiralty {
         self.process_ship_actions(id, action)
     }
 
-    pub(super) fn process_ship_actions(
-        &mut self,
-        ship_id: ShipId,
-        action: Action,
-    ) -> Result<BTreeMap<ShipId, Vec<Event>>, (Action, Rejection)> {
-        // TODO: return a result with the new ship state or change the staus inside self...
-
-        // TODO: The result of the action should be sent to the ship
+    // If there's a rejection, it returns it and the action that caused it for logging purposes
+    pub(super) fn process_ship_actions(&mut self, ship_id: ShipId, action: Action) -> Result<(), (Action, Rejection)> {
+        // Propagate the rejection upwards
         let validated = self.chart.validate(ship_id, &action).map_err(|e| (action, e))?;
-        self.chart.apply(validated);
 
-        Ok(self.generate_events_from_actions(ship_id, action))
-        // match self.chart.validate(ship_id, &action) {
-        //     Ok(validated) => {
-        //         self.chart.apply(validated);
-        //         // TODO: add events to the vec
-        //         log.accepted();
-        //     }
-        //     Err(e) => {
-        //
-        //         log.rejected(
-        //             LogContext {
-        //                 round: Some(self.round),
-        //                 source: Source::Admiralty,
-        //                 dir: None,
-        //                 ship: Some(ship_id),
-        //             },
-        //             fields_from_action(&action, ship_id, &self),
-        //         )
-        //     }
-        // }
+        // Once an action is validated it can be applied
+        self.chart.apply(validated);
+        Ok(())
     }
 
     pub(super) fn log_ship_action_result(
         &mut self,
-        result: Result<BTreeMap<ShipId, Vec<Event>>, (Action, Rejection)>,
+        result: Result<(), (Action, Rejection)>,
         id: ShipId,
-        events: &mut BTreeMap<ShipId, Vec<Event>>,
         rejections: &mut BTreeMap<ShipId, Rejection>,
         log: &mut RoundScope,
     ) {
         match result {
-            Ok(resulting_events) => {
-                log.accepted();
-                for (id, resulting_events) in resulting_events {
-                    events.entry(id).or_insert(Vec::new()).extend(resulting_events);
-                }
-            }
+            Ok(_) => log.accepted(),
             Err((action, rejection)) => {
                 rejections.insert(id, rejection);
                 log.rejected(
@@ -141,14 +109,13 @@ impl Admiralty {
     }
 
     pub(super) fn start_all_ships(
-        &mut self,
-        mut ship_channels: BTreeMap<ShipId, ShipChannelManager<DefaultMap>>,
-        admiralty: &mut AdmiraltyChannelManager<DefaultMap>,
+        &self,
+        mut ship_channels: BTreeMap<ShipId, ShipChannelManager<ZevGameMap>>,
+        admiralty: &mut AdmiraltyChannelManager<ZevGameMap>,
         weather_seed: Seed,
-        map: DefaultMap,
     ) {
         // TODO: Change how the ships are created to all the ships. (ShipTrait is not dyn compatible FML)
-        let mut ships: Vec<DummyShip> = ShipId::ALL
+        let mut ships: Vec<DummyShip<ZevGameMap>> = ShipId::ALL
             .map(|x| {
                 ship_channels
                     .remove(&x)
@@ -165,7 +132,6 @@ impl Admiralty {
             thread::spawn(move || ship.run());
             let id = ShipId(i);
 
-            // TODO: Change map to the one generated by the chart
             admiralty.send_to_ship(
                 id,
                 Welcome {
@@ -173,21 +139,7 @@ impl Admiralty {
                     ship: ShipId(i),
                     roster: ShipId::ALL.to_vec(),
                     weather_seed,
-                    map: map.clone(),
-                },
-            );
-
-            self.statuses.insert(
-                id,
-                ShipStatus::Afloat {
-                    ally: None,
-                    hull: self.params.hull_strength,
-                    moored: false,
-                    owned_clues: BTreeSet::new(),
-                    position: *map
-                        .corners()
-                        .get(i as usize)
-                        .expect(format!("Cannot find corner for ship {}", i).as_str()),
+                    map: self.chart.map().clone(),
                 },
             );
 
@@ -201,5 +153,26 @@ impl Admiralty {
 
     pub(super) fn get_status_mut_or_panic(&mut self, id: ShipId) -> &mut ShipStatus {
         self.statuses.get_mut(&id).expect("Ship not registered")
+    }
+
+    fn reason_from_outcome(outcome: &Outcome) -> EndReason {
+        match outcome {
+            Outcome::Declared { .. } => EndReason::Declared,
+            Outcome::RoundCap { .. } => EndReason::RoundCap,
+            Outcome::AllSunk { .. } => EndReason::Sunk,
+            _ => panic!("EndReason not implemented"),
+        }
+    }
+    pub(super) fn send_gameover(&self, admiralty: &mut AdmiraltyChannelManager<ZevGameMap>, outcome: Outcome) {
+        for id in ShipId::ALL {
+            admiralty.send_to_ship(
+                id,
+                AdmiraltyToShip::GameOver {
+                    outcome: Some(outcome.clone()),
+                    round: self.round,
+                    reason: Self::reason_from_outcome(&outcome),
+                },
+            );
+        }
     }
 }

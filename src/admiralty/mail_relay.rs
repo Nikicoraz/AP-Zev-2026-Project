@@ -4,7 +4,7 @@ use shared::{Round, ShipId};
 use std::collections::BTreeMap;
 use views::MailRefused;
 
-pub struct PosteItaliane {
+pub struct MailRelay {
     vault: BTreeMap<ShipId, Vec<Delivered>>,
     letters_sent: BTreeMap<ShipId, usize>,
 
@@ -12,9 +12,9 @@ pub struct PosteItaliane {
     history: Vec<Relayed>,
 }
 
-impl PosteItaliane {
-    pub fn new() -> PosteItaliane {
-        PosteItaliane {
+impl MailRelay {
+    pub fn new() -> MailRelay {
+        MailRelay {
             vault: BTreeMap::new(),
             letters_sent: BTreeMap::new(),
             history: Vec::new(),
@@ -44,7 +44,7 @@ impl PosteItaliane {
         self.vault
             .entry(letter.to)
             .or_insert(Vec::new())
-            .push(PosteItaliane::letter_to_delivered(from, round, letter));
+            .push(MailRelay::letter_to_delivered(from, round, letter));
 
         Ok(())
     }

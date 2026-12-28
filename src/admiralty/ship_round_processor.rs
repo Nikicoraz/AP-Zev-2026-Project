@@ -1,83 +1,19 @@
 use crate::admiralty::Admiralty;
-use crate::admiralty::logging_helper::EMPTY_FIELDS;
-use clues::Clue;
-use conformance::GenError;
-use geometry::{Cell, DefaultMap, Terrain};
+use crate::admiralty::logging::EMPTY_FIELDS;
+use conformance::Chart;
+use geometry::Map;
 use logging::{Dir, LogContext, RoundScope, Source, warn};
-use messages::harness_prelude::AdmiraltyToShip::{RoundOpen, RoundResult};
-use messages::harness_prelude::{Action, AdmiraltyChannelManager, AdmiraltyMessageManager, CommsOutcome, Outcome};
+use messages::harness_prelude::AdmiraltyToShip::{GameOver, RoundOpen, RoundResult};
+use messages::harness_prelude::{Action, AdmiraltyChannelManager, AdmiraltyMessageManager, CommsOutcome, EndReason};
 use rand::Rng;
-use shared::{Params, Round, Seed, ShipId, TurnToken};
-use std::collections::BTreeMap;
-use views::{Event, Rejection, Report, ShipStatus, ShipView, SpectatorView};
-
-#[deprecated(note = "Switch to group chart implementation")]
-pub struct Chart {
-    map: DefaultMap,
-}
-
-#[deprecated(note = "Switch to group chart implementation")]
-pub struct ValidatedAction {}
-
-impl Chart {
-    pub(crate) fn generate(seed: Seed, params: &Params) -> Result<Self, GenError> {
-        Ok(Chart {
-            map: DefaultMap::try_new(10, Cell { q: 0, r: 0 }.disc(10).map(|x| (x, Terrain::Clear))).unwrap(),
-        })
-    }
-
-    pub fn validate(&self, ship: ShipId, action: &Action) -> Result<ValidatedAction, Rejection> {
-        Ok(ValidatedAction {})
-    }
-
-    pub fn apply(&mut self, action: ValidatedAction) {}
-
-    fn advance_round(&mut self) -> Vec<Report> {
-        todo!()
-    }
-
-    fn view_for(&self, ship: ShipId) -> Option<ShipView> {
-        todo!()
-    }
-
-    fn spectator_view(&self) -> SpectatorView {
-        todo!()
-    }
-
-    fn outcome(&self) -> Option<Outcome> {
-        todo!()
-    }
-
-    fn params(&self) -> Params {
-        todo!()
-    }
-
-    pub fn map(&self) -> DefaultMap {
-        self.map.clone()
-    }
-
-    fn weather_seed(&self) -> Seed {
-        todo!()
-    }
-
-    fn round(&self) -> Round {
-        todo!()
-    }
-
-    fn is_sunken(&self, ship_id: ShipId) -> bool {
-        todo!()
-    }
-
-    fn learn(&mut self, to: ShipId, clues: &[Clue]) {
-        todo!()
-    }
-}
+use shared::{ShipId, TurnToken};
+use std::collections::{BTreeMap, BTreeSet};
+use views::{Event, Rejection, ShipStatus};
 
 impl Admiralty {
-    pub(super) fn simultaneous_mode(
+    pub(super) fn simultaneous_mode<T: Map + Clone + Send + PartialEq>(
         &mut self,
-        admiralty: &mut AdmiraltyChannelManager<DefaultMap>,
-        events: &mut BTreeMap<ShipId, Vec<Event>>,
+        admiralty: &mut AdmiraltyChannelManager<T>,
         rejections: &mut BTreeMap<ShipId, Rejection>,
         log: &mut RoundScope,
     ) {
@@ -91,39 +27,37 @@ impl Admiralty {
         // Receive all actions
         for id in ShipId::ALL {
             if !self.expired.contains(&id) {
-                self.receive_round_result_from_ship(admiralty, id, events, rejections, log);
+                self.receive_round_result_from_ship(admiralty, id, rejections, log);
             }
         }
     }
 
-    pub(super) fn sequential_mode(
+    pub(super) fn sequential_mode<T: Map + Clone + PartialEq + Send>(
         &mut self,
-        admiralty: &mut AdmiraltyChannelManager<DefaultMap>,
-        events: &mut BTreeMap<ShipId, Vec<Event>>,
+        admiralty: &mut AdmiraltyChannelManager<T>,
         rejections: &mut BTreeMap<ShipId, Rejection>,
         log: &mut RoundScope,
     ) {
         for id in ShipId::ALL {
             if !self.expired.contains(&id) {
                 self.send_new_round_to_ship(admiralty, id);
-                self.receive_round_result_from_ship(admiralty, id, events, rejections, log);
+                self.receive_round_result_from_ship(admiralty, id, rejections, log);
             }
         }
     }
 
-    pub(super) fn receive_round_result_from_ship(
+    pub(super) fn receive_round_result_from_ship<T: Map + Clone + PartialEq + Send>(
         &mut self,
-        admiralty: &mut AdmiraltyChannelManager<DefaultMap>,
+        admiralty: &mut AdmiraltyChannelManager<T>,
         id: ShipId,
-        events: &mut BTreeMap<ShipId, Vec<Event>>,
         rejections: &mut BTreeMap<ShipId, Rejection>,
         log: &mut RoundScope,
     ) {
         match admiralty.receive_from_ship(id) {
             CommsOutcome::Success(msg) => {
                 if let Some(msg) = msg {
-                    let evaluated = self.process_ship_success(id, msg);
-                    self.log_ship_action_result(evaluated, id, events, rejections, log);
+                    let evaluated = self.process_ship_message(id, msg);
+                    self.log_ship_action_result(evaluated, id, rejections, log);
                 } else {
                     warn(
                         LogContext {
@@ -142,7 +76,7 @@ impl Admiralty {
             }
             CommsOutcome::TimeOut => {
                 let evaluated = self.process_ship_actions(id, Action::Hold);
-                self.log_ship_action_result(evaluated, id, events, rejections, log);
+                self.log_ship_action_result(evaluated, id, rejections, log);
                 log.deadline_missed(LogContext {
                     round: Some(self.round),
                     source: Source::Admiralty,
@@ -172,8 +106,15 @@ impl Admiralty {
         }
     }
 
-    pub(super) fn send_new_round_to_ship(&mut self, admiralty: &mut AdmiraltyChannelManager<DefaultMap>, id: ShipId) {
-        let view = self.generate_ship_view(id);
+    pub(super) fn send_new_round_to_ship<T: Map + Clone + PartialEq + Send>(
+        &mut self,
+        admiralty: &mut AdmiraltyChannelManager<T>,
+        id: ShipId,
+    ) {
+        let view = self
+            .chart
+            .view_for(id)
+            .expect(&format!("Cannot get view for ship {:?}", id));
 
         // Generate a new random turn token
         let turn_token = TurnToken::new(self.rng.next_u64());
@@ -191,22 +132,44 @@ impl Admiralty {
     }
 
     // The events and rejections of the current round are consumed at the end
-    pub(super) fn send_round_results(
+    pub(super) fn send_round_results<T: Map + Clone + PartialEq + Send>(
         &mut self,
-        admiralty: &mut AdmiraltyChannelManager<DefaultMap>,
-        mut events: BTreeMap<ShipId, Vec<Event>>,
+        admiralty: &mut AdmiraltyChannelManager<T>,
         mut rejections: BTreeMap<ShipId, Rejection>,
     ) {
+        let reports = self.chart.advance_round();
+        let mut sunk = BTreeSet::new();
+        let mut event_map = reports.iter().fold(BTreeMap::new(), |mut acc, report| {
+            report.to.iter().for_each(|to| {
+                acc.entry(to).or_insert(Vec::new()).push(report.event.clone());
+                if let Event::Sunk { ship, .. } = report.event {
+                    sunk.insert(ship);
+                }
+            });
+            acc
+        });
+
         for id in ShipId::ALL {
-            admiralty.send_to_ship(
-                id,
-                RoundResult {
-                    round: self.round,
-                    events: events.remove(&id).unwrap_or_default(),
-                    inbox: self.poste.get_letters(id),
-                    rejected: rejections.remove(&id),
-                },
-            );
+            if !sunk.contains(&id) {
+                admiralty.send_to_ship(
+                    id,
+                    RoundResult {
+                        round: self.round,
+                        events: event_map.remove(&id).unwrap_or_default(),
+                        inbox: self.poste.get_letters(id),
+                        rejected: rejections.remove(&id),
+                    },
+                );
+            } else {
+                admiralty.send_to_ship(
+                    id,
+                    GameOver {
+                        outcome: None,
+                        round: self.round,
+                        reason: EndReason::Sunk,
+                    },
+                );
+            }
         }
     }
 }
