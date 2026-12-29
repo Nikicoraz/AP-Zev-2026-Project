@@ -9,10 +9,12 @@ mod chart;
 mod dummy_island;
 
 fn main() {
-    let params = Params::default();
+    let mut params = Params::default();
 
     #[cfg(debug_assertions)]
     let log_level = "DEBUG";
+    let Params { round_cap, .. } = &mut params;
+    *round_cap = 3;
 
     #[cfg(not(debug_assertions))]
     let log_level = "WARN";

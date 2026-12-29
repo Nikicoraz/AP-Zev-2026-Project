@@ -9,9 +9,8 @@ use crate::chart::ZevChart;
 use conformance::Chart;
 use ::logging::GameScope;
 use messages::api::generate_all_channel_managers;
-use messages::harness_prelude::{
-    Action, AdmiraltyMessageManager, CartographerToAdmiralty, CommsOutcome,
-};
+use messages::harness_prelude::{Action, AdmiraltyMessageManager, CartographerToAdmiralty, CommsOutcome};
+use rand::prelude::SliceRandom;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use shared::{Params, Round, Seed, ShipId, TurnMode, TurnToken};
@@ -19,7 +18,6 @@ use shiptrait::ship_trait::ShipTrait;
 use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
 use std::time::Duration;
-use views::ShipStatus;
 
 const CHANNEL_CAPACITY: usize = 16;
 const DEFAULT_WAIT_MS: u64 = 1000;
@@ -29,16 +27,17 @@ pub struct Admiralty {
     mode: TurnMode,
     params: Params,
     game_seed: Seed,
-    round_deadline: u32,
+    rng: StdRng,
+
+    chart: ZevChart,
+    round: Round,
+    mail: MailRelay,
+
     paused: bool,
     step: bool,
-    statuses: BTreeMap<ShipId, ShipStatus>,
-    chart: ZevChart,
     expired: BTreeSet<ShipId>,
-    round: Round,
-    poste: MailRelay,
+    sunk: BTreeSet<ShipId>,
     round_tokens: BTreeMap<ShipId, TurnToken>,
-    rng: StdRng,
 }
 
 impl Admiralty {
@@ -47,19 +46,18 @@ impl Admiralty {
     pub fn new(mode: TurnMode, params: Params, game_seed: Seed) -> Self {
         match ZevChart::generate(game_seed, &params) {
             Ok(chart) => Self {
+                paused: false,
+                step: false,
+                expired: BTreeSet::new(),
+                round: 1,
+                mail: MailRelay::new(),
+                round_tokens: BTreeMap::new(),
+                rng: StdRng::seed_from_u64(game_seed),
+                sunk: BTreeSet::new(),
                 mode,
                 params,
                 game_seed,
-                round_deadline: params.round_deadline_ms,
-                paused: false,
-                step: false,
-                statuses: BTreeMap::new(),
                 chart,
-                expired: BTreeSet::new(),
-                round: 1,
-                poste: MailRelay::new(),
-                round_tokens: BTreeMap::new(),
-                rng: StdRng::seed_from_u64(game_seed),
             },
             Err(e) => panic!("{:?} while generating chart with seed {}", e, game_seed),
         }
@@ -71,6 +69,8 @@ impl Admiralty {
     pub fn start_game(mut self) {
         let mut game_rng = StdRng::seed_from_u64(self.game_seed);
         let weather_seed = game_rng.next_u64();
+        let mut conflict_order = ShipId::ALL;
+        conflict_order.shuffle(&mut self.rng);
 
         // GameScope is the log object which logs the results of the game once it gets deallocated
         let mut gamescope = GameScope::new();
@@ -88,10 +88,6 @@ impl Admiralty {
                 self.process_cartographer_message(msg);
             }
 
-            if self.round == 2 {
-                self.expired.insert(ShipId(5));
-            }
-
             // Only process actions if the admiralty is not paused
             if !self.paused && !self.step {
                 let mut round_rejections = BTreeMap::new();
@@ -101,10 +97,10 @@ impl Admiralty {
 
                 match self.mode {
                     TurnMode::Sequential => {
-                        self.sequential_mode(&mut admiralty, &mut round_rejections, &mut round_scope)
+                        self.sequential_mode(&mut admiralty, &conflict_order, &mut round_rejections, &mut round_scope)
                     }
                     TurnMode::Simultaneous => {
-                        self.simultaneous_mode(&mut admiralty, &mut round_rejections, &mut round_scope)
+                        self.simultaneous_mode(&mut admiralty, &conflict_order, &mut round_rejections, &mut round_scope)
                     }
                 }
 
@@ -115,22 +111,19 @@ impl Admiralty {
                     self.log_ship_action_result(evaluated, ship, &mut round_rejections, &mut round_scope);
                 }
 
+                // TODO: Check if actions still happen even when declaring and winning
+                self.send_round_results(&mut admiralty, round_rejections);
+                conflict_order.rotate_left(1);
+
                 // If there's an outcome then the game has ended
                 if let Some(outcome) = self.chart.outcome() {
                     self.send_gameover(&mut admiralty, outcome);
                     // Exit game loop
                     break;
-                } else {
-                    self.send_round_results(&mut admiralty, round_rejections);
                 }
 
                 self.round += 1;
                 self.step = false;
-
-                // TODO: Remove
-                if self.round == 4 {
-                    break;
-                }
             } else {
                 while let CommsOutcome::Success(Some(x)) = admiralty.wait_receive_from_cartographer() {
                     match x {

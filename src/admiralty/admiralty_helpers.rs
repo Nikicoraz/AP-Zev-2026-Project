@@ -12,7 +12,7 @@ use shared::{Round, Seed, ShipId, TurnToken};
 use shiptrait::ship_trait::ShipTrait;
 use std::collections::BTreeMap;
 use std::thread;
-use views::{Rejection, RoundError, ShipStatus};
+use views::{Rejection, RoundError};
 
 impl Admiralty {
     pub(super) fn process_cartographer_message(&mut self, msg: CartographerToAdmiralty) {
@@ -31,7 +31,7 @@ impl Admiralty {
                 self.mode = mode;
             }
             CartographerToAdmiralty::SetDeadline { deadline_ms } => {
-                self.round_deadline = deadline_ms;
+                self.params.round_deadline_ms = deadline_ms;
             }
             CartographerToAdmiralty::ExpireTurn { ship } => {
                 self.expired.insert(ship);
@@ -67,7 +67,7 @@ impl Admiralty {
             .map_err(|_| (action, Rejection::RoundError))?;
 
         // TODO: Should the ship play hold if the mail is rejected? Like this it does
-        self.poste
+        self.mail
             .add_letter_vec(id, self.round, outbox)
             .map_err(|_| (action, Rejection::MailRefused))?;
 
@@ -102,7 +102,7 @@ impl Admiralty {
                         dir: None,
                         ship: Some(id),
                     },
-                    fields_from_action(action, id, rejection, &self),
+                    fields_from_action(action, id, rejection, &self.chart),
                 )
             }
         }
@@ -145,14 +145,6 @@ impl Admiralty {
 
             i += 1;
         }
-    }
-
-    pub(super) fn get_status_or_panic(&self, id: ShipId) -> &ShipStatus {
-        self.statuses.get(&id).expect("Ship not registered")
-    }
-
-    pub(super) fn get_status_mut_or_panic(&mut self, id: ShipId) -> &mut ShipStatus {
-        self.statuses.get_mut(&id).expect("Ship not registered")
     }
 
     fn reason_from_outcome(outcome: &Outcome) -> EndReason {

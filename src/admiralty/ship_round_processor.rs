@@ -8,26 +8,27 @@ use messages::harness_prelude::{Action, AdmiraltyChannelManager, AdmiraltyMessag
 use rand::Rng;
 use shared::{ShipId, TurnToken};
 use std::collections::{BTreeMap, BTreeSet};
-use views::{Event, Rejection, ShipStatus};
+use views::{Event, Rejection};
 
 impl Admiralty {
     pub(super) fn simultaneous_mode<T: Map + Clone + Send + PartialEq>(
         &mut self,
         admiralty: &mut AdmiraltyChannelManager<T>,
+        conflict_order: &[ShipId; 6],
         rejections: &mut BTreeMap<ShipId, Rejection>,
         log: &mut RoundScope,
     ) {
         // Open the round
         for id in ShipId::ALL {
-            if !self.expired.contains(&id) {
+            if !self.expired.contains(&id) && !self.sunk.contains(&id) {
                 self.send_new_round_to_ship(admiralty, id);
             }
         }
 
         // Receive all actions
-        for id in ShipId::ALL {
-            if !self.expired.contains(&id) {
-                self.receive_round_result_from_ship(admiralty, id, rejections, log);
+        for id in conflict_order {
+            if !self.expired.contains(id) && !self.sunk.contains(id) {
+                self.receive_round_result_from_ship(admiralty, *id, rejections, log);
             }
         }
     }
@@ -35,13 +36,14 @@ impl Admiralty {
     pub(super) fn sequential_mode<T: Map + Clone + PartialEq + Send>(
         &mut self,
         admiralty: &mut AdmiraltyChannelManager<T>,
+        conflict_order: &[ShipId; 6],
         rejections: &mut BTreeMap<ShipId, Rejection>,
         log: &mut RoundScope,
     ) {
-        for id in ShipId::ALL {
-            if !self.expired.contains(&id) {
-                self.send_new_round_to_ship(admiralty, id);
-                self.receive_round_result_from_ship(admiralty, id, rejections, log);
+        for id in conflict_order {
+            if !self.expired.contains(id) && !self.sunk.contains(id) {
+                self.send_new_round_to_ship(admiralty, *id);
+                self.receive_round_result_from_ship(admiralty, *id, rejections, log);
             }
         }
     }
@@ -84,25 +86,16 @@ impl Admiralty {
                     ship: Some(id),
                 });
             }
-            CommsOutcome::NonExistent => {
-                match self
-                    .statuses
-                    .get(&id)
-                    .expect("Tried to fetch status for non existent ship")
-                {
-                    ShipStatus::Afloat { .. } => warn(
-                        LogContext {
-                            round: Some(self.round),
-                            ship: Some(id),
-                            dir: Some(Dir::Recv),
-                            source: Source::Admiralty,
-                        },
-                        EMPTY_FIELDS,
-                        "Ship is still afloat but closed communication channel with admiralty",
-                    ),
-                    _ => {}
-                }
-            }
+            CommsOutcome::NonExistent => warn(
+                LogContext {
+                    round: Some(self.round),
+                    ship: Some(id),
+                    dir: Some(Dir::Recv),
+                    source: Source::Admiralty,
+                },
+                EMPTY_FIELDS,
+                "Ship is still afloat but closed communication channel with admiralty",
+            ),
         }
     }
 
@@ -124,7 +117,7 @@ impl Admiralty {
             id,
             RoundOpen {
                 round: self.round,
-                deadline_ms: self.round_deadline,
+                deadline_ms: self.params.round_deadline_ms,
                 token: turn_token,
                 view,
             },
@@ -139,6 +132,7 @@ impl Admiralty {
     ) {
         let reports = self.chart.advance_round();
         let mut sunk = BTreeSet::new();
+
         let mut event_map = reports.iter().fold(BTreeMap::new(), |mut acc, report| {
             report.to.iter().for_each(|to| {
                 acc.entry(to).or_insert(Vec::new()).push(report.event.clone());
@@ -156,7 +150,7 @@ impl Admiralty {
                     RoundResult {
                         round: self.round,
                         events: event_map.remove(&id).unwrap_or_default(),
-                        inbox: self.poste.get_letters(id),
+                        inbox: self.mail.get_letters(id),
                         rejected: rejections.remove(&id),
                     },
                 );

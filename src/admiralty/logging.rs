@@ -1,4 +1,4 @@
-use crate::admiralty::Admiralty;
+use conformance::Chart;
 use logging::Fields;
 use messages::harness_prelude::Action;
 use shared::ShipId;
@@ -35,7 +35,7 @@ fn rejection_to_string(rejection: Rejection) -> &'static str {
     }
 }
 
-pub fn fields_from_action(action: Action, ship: ShipId, rejection: Rejection, admiralty: &Admiralty) -> Fields {
+pub fn fields_from_action(action: Action, ship: ShipId, rejection: Rejection, chart: &impl Chart) -> Fields {
     let with_action = Fields {
         action: Some(action.name()),
         rejection: Some(rejection_to_string(rejection)),
@@ -65,14 +65,14 @@ pub fn fields_from_action(action: Action, ship: ShipId, rejection: Rejection, ad
             ..with_action
         },
         Action::BreakAlliance => Fields {
-            other_ship: match admiralty.get_status_or_panic(ship) {
+            other_ship: match chart.view_for(ship).expect("Ship does not have view").ship_status {
                 ShipStatus::Afloat { ally, .. } => ally.map(|x| x.0),
                 ShipStatus::Sunk { .. } => None,
             },
             ..with_action
         },
         Action::Declare => Fields {
-            cell: match admiralty.get_status_or_panic(ship) {
+            cell: match chart.view_for(ship).expect("Ship does not have view").ship_status {
                 ShipStatus::Afloat { position, .. } => Some((position.q, position.r)),
                 _ => None,
             },
