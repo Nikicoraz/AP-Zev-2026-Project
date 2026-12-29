@@ -149,12 +149,11 @@ impl ZevChart {
             let mut sees = visible(&self.map, position, cell, vision);
 
             // ally check
-            if !sees {
-                if let Some(ally) = state.ally {
-                    if let Some(ally_position) = self.position_of(ally) {
-                        sees = visible(&self.map, ally_position, cell, vision);
-                    }
-                }
+            if !sees
+                && let Some(ally) = state.ally
+                && let Some(ally_position) = self.position_of(ally)
+            {
+                sees = visible(&self.map, ally_position, cell, vision);
             }
 
             if sees {
@@ -208,10 +207,10 @@ impl ZevChart {
     fn apply_ask_clue(&mut self, ship: ShipId) {
         if let Some((island_id, island)) = self.islands.iter_mut().find(|(_, island)| island.is_moored(ship)) {
             let answer = island.ask_clue(ship);
-            if let IslandResponse::Respond(clue) = &answer {
-                if let Some(state) = self.ships.get_mut(&ship) {
-                    state.clues.insert(*clue);
-                }
+            if let IslandResponse::Respond(clue) = &answer
+                && let Some(state) = self.ships.get_mut(&ship)
+            {
+                state.clues.insert(*clue);
             }
             self.pending_reports.push(Report {
                 to: Self::get_single_recipient(ship),
@@ -568,7 +567,7 @@ impl Chart for ZevChart {
 
         // Give every island its turn
         for (&island_id, island) in &mut self.islands {
-            island.round_advance(self.current_round.clone());
+            island.round_advance(self.current_round);
 
             for ship in (0u8..6).map(ShipId) {
                 if !island.is_moored(ship) {
@@ -627,7 +626,7 @@ impl Chart for ZevChart {
         let positions = match status {
             ShipStatus::Afloat { position, ally, .. } => {
                 let own = position;
-                let ally = ally;
+                //let ally = ally;
                 let ally_pos = ally.and_then(|a| self.position_of(a));
 
                 ShipInformation::from_fn(|id| {
@@ -671,7 +670,7 @@ impl Chart for ZevChart {
     }
 
     fn params(&self) -> Params {
-        self.params.clone()
+        self.params
     }
 
     fn map(&self) -> &impl Map {
@@ -681,11 +680,11 @@ impl Chart for ZevChart {
     }
 
     fn weather_seed(&self) -> Seed {
-        self.weather_seed.clone()
+        self.weather_seed
     }
 
     fn round(&self) -> Round {
-        self.current_round.clone()
+        self.current_round
     }
 
     fn is_sunken(&self, ship_id: ShipId) -> bool {
@@ -693,11 +692,11 @@ impl Chart for ZevChart {
     }
 
     fn learn(&mut self, to: ShipId, clues: &[Clue]) {
-        if let Some(state) = self.ships.get_mut(&to) {
-            if state.position.is_some() {
-                for clue in clues {
-                    state.clues.insert(*clue);
-                }
+        if let Some(state) = self.ships.get_mut(&to)
+            && state.position.is_some()
+        {
+            for clue in clues {
+                state.clues.insert(*clue);
             }
         }
     }

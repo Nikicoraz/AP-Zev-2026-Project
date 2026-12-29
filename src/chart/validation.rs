@@ -1,7 +1,7 @@
 use geometry::{Cell, DefaultMap, Direction, Map, Terrain, visible};
 use islandtrait::island::{Island, MoorResponse};
 use shared::{IslandId, Params, ShipId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use views::Rejection;
 
 pub fn validate_move(
