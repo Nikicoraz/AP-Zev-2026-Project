@@ -69,6 +69,8 @@ impl Admiralty {
     pub fn start_game(mut self) {
         let mut game_rng = StdRng::seed_from_u64(self.game_seed);
         let weather_seed = game_rng.next_u64();
+
+        // Generate the conflict order
         let mut conflict_order = ShipId::ALL;
         conflict_order.shuffle(&mut self.rng);
 
@@ -111,7 +113,6 @@ impl Admiralty {
                     self.log_ship_action_result(evaluated, ship, &mut round_rejections, &mut round_scope);
                 }
 
-                // TODO: Check if actions still happen even when declaring and winning
                 self.send_round_results(&mut admiralty, round_rejections);
                 conflict_order.rotate_left(1);
 
@@ -125,12 +126,13 @@ impl Admiralty {
                 self.round += 1;
                 self.step = false;
             } else {
+                // Wait for the cartographer to unpause
                 while let CommsOutcome::Success(Some(x)) = admiralty.wait_receive_from_cartographer() {
                     match x {
                         CartographerToAdmiralty::Resume | CartographerToAdmiralty::Step => {
                             self.process_cartographer_message(x);
 
-                            // Exit the while loop
+                            // Exit the inner while loop
                             break;
                         }
                         _ => self.process_cartographer_message(x),

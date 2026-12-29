@@ -4,7 +4,9 @@ use conformance::Chart;
 use geometry::Map;
 use logging::{Dir, LogContext, RoundScope, Source, warn};
 use messages::harness_prelude::AdmiraltyToShip::{GameOver, RoundOpen, RoundResult};
-use messages::harness_prelude::{Action, AdmiraltyChannelManager, AdmiraltyMessageManager, CommsOutcome, EndReason};
+use messages::harness_prelude::{
+    Action, AdmiraltyChannelManager, AdmiraltyMessageManager, CommsOutcome, EndReason, Outcome,
+};
 use rand::Rng;
 use shared::{ShipId, TurnToken};
 use std::collections::{BTreeMap, BTreeSet};
@@ -132,16 +134,31 @@ impl Admiralty {
     ) {
         let reports = self.chart.advance_round();
         let mut sunk = BTreeSet::new();
+        let mut correctly_declared = false;
 
         let mut event_map = reports.iter().fold(BTreeMap::new(), |mut acc, report| {
             report.to.iter().for_each(|to| {
                 acc.entry(to).or_insert(Vec::new()).push(report.event.clone());
-                if let Event::Sunk { ship, .. } = report.event {
-                    sunk.insert(ship);
+                match report.event {
+                    Event::Sunk { ship, .. } => {
+                        sunk.insert(ship);
+                    }
+                    Event::Declared { .. } => {
+                        if let Some(Outcome::Declared { .. }) = self.chart.outcome() {
+                            // From the protocol: Immediately after a correct Treasure declaration every Action processing
+                            // stops and the game ends, declaring the winner
+                            correctly_declared = true;
+                        }
+                    }
+                    _ => {}
                 }
             });
             acc
         });
+
+        if correctly_declared {
+            return;
+        }
 
         for id in ShipId::ALL {
             if !sunk.contains(&id) {
