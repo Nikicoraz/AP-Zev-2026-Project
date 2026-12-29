@@ -19,9 +19,8 @@ fn main() {
     #[cfg(not(debug_assertions))]
     let log_level = "WARN";
 
-    match logging::init(log_level) {
-        Err(e) => panic!("{:?}", e),
-        Ok(_) => (),
+    if let Err(e) = logging::init(log_level) {
+        panic!("{e:?}")
     }
 
     let admiralty = Admiralty::new(TurnMode::Sequential, params, 42);

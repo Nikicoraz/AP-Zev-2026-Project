@@ -34,8 +34,8 @@ impl<T: Map + Clone + PartialEq + Send> DummyShip<T> {
             Vec::new()
         };
 
-        match second_message {
-            CommsOutcome::Success(Some(x)) => match x {
+        if let CommsOutcome::Success(Some(x)) = second_message {
+            match x {
                 AdmiraltyToShip::RoundOpen { round, token, .. } => {
                     self.channel_manager.send_to_admiralty(ShipToAdmiralty::Submit {
                         round,
@@ -49,24 +49,20 @@ impl<T: Map + Clone + PartialEq + Send> DummyShip<T> {
                     });
                 }
                 _ => {}
-            },
-            _ => {}
-        };
+            }
+        }
 
         let round_result = self.channel_manager.receive_from_admiralty();
-        match round_result {
-            CommsOutcome::Success(msg) => {
-                if let Some(AdmiraltyToShip::RoundResult { inbox, .. }) = msg {
-                    for letter in inbox {
-                        info(
-                            LogContext::new(Source::Ship(self.id)),
-                            Fields::default(),
-                            format!("Received letter {:?}", letter),
-                        )
-                    }
+        if let CommsOutcome::Success(msg) = round_result {
+            if let Some(AdmiraltyToShip::RoundResult { inbox, .. }) = msg {
+                for letter in inbox {
+                    info(
+                        LogContext::new(Source::Ship(self.id)),
+                        Fields::default(),
+                        format!("Received letter {letter:?}"),
+                    );
                 }
             }
-            _ => {}
         }
     }
 }
@@ -81,20 +77,16 @@ impl<T: Map + Clone + PartialEq + Send> ShipTrait<T> for DummyShip<T> {
 
     fn run(&mut self) {
         let welcome = self.channel_manager.receive_from_admiralty();
-        match welcome {
-            CommsOutcome::Success(a) => match a {
-                Some(x) => match x {
-                    AdmiraltyToShip::Welcome { ship, .. } => self.id = ship,
-                    _ => {}
-                },
-                None => {}
-            },
-            _ => {}
+        if let CommsOutcome::Success(a) = welcome
+            && let Some(x) = a
+            && let AdmiraltyToShip::Welcome { ship, .. } = x
+        {
+            self.id = ship;
         }
 
         let rounds = 3;
         for _ in 0..rounds {
-            self.process_round()
+            self.process_round();
         }
     }
 }

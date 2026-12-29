@@ -1,3 +1,5 @@
+//! Some helper functions for the admiralty to try to keep things organized
+
 use crate::admiralty::dummy_ship::DummyShip;
 use crate::admiralty::logging::fields_from_action;
 use crate::admiralty::{Admiralty, ZevGameMap};
@@ -15,99 +17,7 @@ use std::thread;
 use views::{Rejection, RoundError};
 
 impl Admiralty {
-    pub(super) fn process_cartographer_message(&mut self, msg: CartographerToAdmiralty) {
-        match msg {
-            CartographerToAdmiralty::Pause => {
-                self.paused = true;
-            }
-            CartographerToAdmiralty::Resume => {
-                self.paused = false;
-            }
-            CartographerToAdmiralty::Step => {
-                self.paused = true;
-                self.step = true;
-            }
-            CartographerToAdmiralty::SetMode { mode } => {
-                self.mode = mode;
-            }
-            CartographerToAdmiralty::SetDeadline { deadline_ms } => {
-                self.params.round_deadline_ms = deadline_ms;
-            }
-            CartographerToAdmiralty::ExpireTurn { ship } => {
-                self.expired.insert(ship);
-            }
-            CartographerToAdmiralty::Dump => {}
-        }
-    }
-
-    fn round_and_token_check(&mut self, token: TurnToken, round: Round, id: ShipId) -> Result<(), RoundError> {
-        if round != self.round {
-            return Err(RoundError::WrongRound { open: self.round });
-        }
-
-        // TODO: if token was not saved maybe panic!()
-        if let Some(stored_token) = self.round_tokens.remove(&id) {
-            if stored_token != token {
-                return Err(RoundError::StaleToken);
-            }
-        }
-
-        Ok(())
-    }
-
-    pub(super) fn process_ship_message(&mut self, id: ShipId, msg: ShipToAdmiralty) -> Result<(), (Action, Rejection)> {
-        let ShipToAdmiralty::Submit {
-            round,
-            token,
-            action,
-            outbox,
-        } = msg;
-
-        self.round_and_token_check(token, round, id)
-            .map_err(|_| (action, Rejection::RoundError))?;
-
-        // TODO: Should the ship play hold if the mail is rejected? Like this it does
-        self.mail
-            .add_letter_vec(id, self.round, outbox)
-            .map_err(|_| (action, Rejection::MailRefused))?;
-
-        self.process_ship_actions(id, action)
-    }
-
-    // If there's a rejection, it returns it and the action that caused it for logging purposes
-    pub(super) fn process_ship_actions(&mut self, ship_id: ShipId, action: Action) -> Result<(), (Action, Rejection)> {
-        // Propagate the rejection upwards
-        let validated = self.chart.validate(ship_id, &action).map_err(|e| (action, e))?;
-
-        // Once an action is validated it can be applied
-        self.chart.apply(validated);
-        Ok(())
-    }
-
-    pub(super) fn log_ship_action_result(
-        &mut self,
-        result: Result<(), (Action, Rejection)>,
-        id: ShipId,
-        rejections: &mut BTreeMap<ShipId, Rejection>,
-        log: &mut RoundScope,
-    ) {
-        match result {
-            Ok(_) => log.accepted(),
-            Err((action, rejection)) => {
-                rejections.insert(id, rejection);
-                log.rejected(
-                    LogContext {
-                        round: Some(self.round),
-                        source: Source::Admiralty,
-                        dir: None,
-                        ship: Some(id),
-                    },
-                    fields_from_action(action, id, rejection, &self.chart),
-                )
-            }
-        }
-    }
-
+    /// Can panic if the channel for a [`ShipId`] does not exist
     pub(super) fn start_all_ships(
         &self,
         mut ship_channels: BTreeMap<ShipId, ShipChannelManager<ZevGameMap>>,
@@ -119,9 +29,9 @@ impl Admiralty {
             .map(|x| {
                 ship_channels
                     .remove(&x)
-                    .expect(&format!("Channel for ship {:?} does not exist", x))
+                    .unwrap_or_else(|| panic!("Channel for ship {x:?} does not exist"))
             })
-            .map(|channel| DummyShip::new(channel))
+            .map(DummyShip::new)
             .into_iter()
             .collect();
 
@@ -147,6 +57,100 @@ impl Admiralty {
         }
     }
 
+    pub(super) fn process_cartographer_message(&mut self, msg: &CartographerToAdmiralty) {
+        match msg {
+            CartographerToAdmiralty::Pause => {
+                self.paused = true;
+            }
+            CartographerToAdmiralty::Resume => {
+                self.paused = false;
+            }
+            CartographerToAdmiralty::Step => {
+                self.paused = true;
+                self.step = true;
+            }
+            CartographerToAdmiralty::SetMode { mode } => {
+                self.mode = *mode;
+            }
+            CartographerToAdmiralty::SetDeadline { deadline_ms } => {
+                self.params.round_deadline_ms = *deadline_ms;
+            }
+            CartographerToAdmiralty::ExpireTurn { ship } => {
+                self.expired.insert(*ship);
+            }
+            CartographerToAdmiralty::Dump => {}
+        }
+    }
+
+    fn round_and_token_check(&mut self, token: &TurnToken, round: Round, id: ShipId) -> Result<(), RoundError> {
+        if round != self.round {
+            return Err(RoundError::WrongRound { open: self.round });
+        }
+
+        // TODO: if token was not saved maybe panic!()
+        if let Some(stored_token) = self.round_tokens.remove(&id)
+            && stored_token != *token
+        {
+            return Err(RoundError::StaleToken);
+        }
+
+        Ok(())
+    }
+
+    pub(super) fn process_ship_message(&mut self, id: ShipId, msg: ShipToAdmiralty) -> Result<(), (Action, Rejection)> {
+        let ShipToAdmiralty::Submit {
+            round,
+            token,
+            action,
+            outbox,
+        } = msg;
+
+        self.round_and_token_check(&token, round, id)
+            .map_err(|_| (action, Rejection::RoundError))?;
+
+        // TODO: Should the ship play hold if the mail is rejected? Like this it does
+        self.mail
+            .add_letter_vec(id, self.round, outbox)
+            .map_err(|_| (action, Rejection::MailRefused))?;
+
+        self.process_ship_action(id, action)
+    }
+
+    // If there's a rejection, it returns it and the action that caused it for logging purposes
+    pub(super) fn process_ship_action(&mut self, ship_id: ShipId, action: Action) -> Result<(), (Action, Rejection)> {
+        // Propagate the rejection upwards
+        let validated = self.chart.validate(ship_id, &action).map_err(|e| (action, e))?;
+
+        // Once an action is validated it can be applied
+        self.chart.apply(validated);
+        Ok(())
+    }
+
+    pub(super) fn log_ship_action_result(
+        &mut self,
+        result: Result<(), (Action, Rejection)>,
+        id: ShipId,
+        rejections: &mut BTreeMap<ShipId, Rejection>,
+        log: &mut RoundScope,
+    ) {
+        match result {
+            Ok(()) => log.accepted(),
+            Err((action, rejection)) => {
+                rejections.insert(id, rejection);
+                log.rejected(
+                    LogContext {
+                        round: Some(self.round),
+                        source: Source::Admiralty,
+                        dir: None,
+                        ship: Some(id),
+                    },
+                    fields_from_action(action, id, rejection, &self.chart),
+                );
+            }
+        }
+    }
+
+    /// Can panic if a new variant of outcome gets added
     fn reason_from_outcome(outcome: &Outcome) -> EndReason {
         match outcome {
             Outcome::Declared { .. } => EndReason::Declared,
@@ -155,14 +159,14 @@ impl Admiralty {
             _ => panic!("EndReason not implemented"),
         }
     }
-    pub(super) fn send_gameover(&self, admiralty: &mut AdmiraltyChannelManager<ZevGameMap>, outcome: Outcome) {
+    pub(super) fn send_gameover(&self, admiralty: &mut AdmiraltyChannelManager<ZevGameMap>, outcome: &Outcome) {
         for id in ShipId::ALL {
             admiralty.send_to_ship(
                 id,
                 AdmiraltyToShip::GameOver {
                     outcome: Some(outcome.clone()),
                     round: self.round,
-                    reason: Self::reason_from_outcome(&outcome),
+                    reason: Self::reason_from_outcome(outcome),
                 },
             );
         }

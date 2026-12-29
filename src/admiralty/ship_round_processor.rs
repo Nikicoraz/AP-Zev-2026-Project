@@ -13,10 +13,36 @@ use std::collections::{BTreeMap, BTreeSet};
 use views::{Event, Rejection};
 
 impl Admiralty {
+    /// Can panic if the [`ShipId`] does not have a view inside [`Chart`]
+    pub(super) fn send_new_round_to_ship<T: Map + Clone + PartialEq + Send>(
+        &mut self,
+        admiralty: &mut AdmiraltyChannelManager<T>,
+        id: ShipId,
+    ) {
+        let view = self
+            .chart
+            .view_for(id)
+            .unwrap_or_else(|| panic!("Cannot get view for ship {id:?}"));
+
+        // Generate a new random turn token
+        let turn_token = TurnToken::new(self.rng.next_u64());
+        self.round_tokens.insert(id, turn_token.clone());
+
+        admiralty.send_to_ship(
+            id,
+            RoundOpen {
+                round: self.round,
+                deadline_ms: self.params.round_deadline_ms,
+                token: turn_token,
+                view,
+            },
+        );
+    }
+
     pub(super) fn simultaneous_mode<T: Map + Clone + Send + PartialEq>(
         &mut self,
         admiralty: &mut AdmiraltyChannelManager<T>,
-        conflict_order: &[ShipId; 6],
+        conflict_order: [ShipId; 6],
         rejections: &mut BTreeMap<ShipId, Rejection>,
         log: &mut RoundScope,
     ) {
@@ -29,8 +55,8 @@ impl Admiralty {
 
         // Receive all actions
         for id in conflict_order {
-            if !self.expired.contains(id) && !self.sunk.contains(id) {
-                self.receive_round_result_from_ship(admiralty, *id, rejections, log);
+            if !self.expired.contains(&id) && !self.sunk.contains(&id) {
+                self.receive_round_result_from_ship(admiralty, id, rejections, log);
             }
         }
     }
@@ -38,18 +64,19 @@ impl Admiralty {
     pub(super) fn sequential_mode<T: Map + Clone + PartialEq + Send>(
         &mut self,
         admiralty: &mut AdmiraltyChannelManager<T>,
-        conflict_order: &[ShipId; 6],
+        conflict_order: [ShipId; 6],
         rejections: &mut BTreeMap<ShipId, Rejection>,
         log: &mut RoundScope,
     ) {
         for id in conflict_order {
-            if !self.expired.contains(id) && !self.sunk.contains(id) {
-                self.send_new_round_to_ship(admiralty, *id);
-                self.receive_round_result_from_ship(admiralty, *id, rejections, log);
+            if !self.expired.contains(&id) && !self.sunk.contains(&id) {
+                self.send_new_round_to_ship(admiralty, id);
+                self.receive_round_result_from_ship(admiralty, id, rejections, log);
             }
         }
     }
 
+    /// Could panic if the communication channel is full, but should never happen
     pub(super) fn receive_round_result_from_ship<T: Map + Clone + PartialEq + Send>(
         &mut self,
         admiralty: &mut AdmiraltyChannelManager<T>,
@@ -71,7 +98,7 @@ impl Admiralty {
                             ship: Some(id),
                         },
                         EMPTY_FIELDS,
-                        format!("Success ship message {:?} is none", msg),
+                        format!("Success ship message {msg:?} is none"),
                     );
                 }
             }
@@ -79,7 +106,7 @@ impl Admiralty {
                 panic!("The communication channel should never be full")
             }
             CommsOutcome::TimeOut => {
-                let evaluated = self.process_ship_actions(id, Action::Hold);
+                let evaluated = self.process_ship_action(id, Action::Hold);
                 self.log_ship_action_result(evaluated, id, rejections, log);
                 log.deadline_missed(LogContext {
                     round: Some(self.round),
@@ -101,31 +128,6 @@ impl Admiralty {
         }
     }
 
-    pub(super) fn send_new_round_to_ship<T: Map + Clone + PartialEq + Send>(
-        &mut self,
-        admiralty: &mut AdmiraltyChannelManager<T>,
-        id: ShipId,
-    ) {
-        let view = self
-            .chart
-            .view_for(id)
-            .expect(&format!("Cannot get view for ship {:?}", id));
-
-        // Generate a new random turn token
-        let turn_token = TurnToken::new(self.rng.next_u64());
-        self.round_tokens.insert(id, turn_token.clone());
-
-        admiralty.send_to_ship(
-            id,
-            RoundOpen {
-                round: self.round,
-                deadline_ms: self.params.round_deadline_ms,
-                token: turn_token,
-                view,
-            },
-        );
-    }
-
     // The events and rejections of the current round are consumed at the end
     pub(super) fn send_round_results<T: Map + Clone + PartialEq + Send>(
         &mut self,
@@ -136,9 +138,10 @@ impl Admiralty {
         let mut sunk = BTreeSet::new();
         let mut correctly_declared = false;
 
+        // Convert Vec<Report> -> BTreeMap<ShipId, Vec<Events>>
         let mut event_map = reports.iter().fold(BTreeMap::new(), |mut acc, report| {
             report.to.iter().for_each(|to| {
-                acc.entry(to).or_insert(Vec::new()).push(report.event.clone());
+                acc.entry(*to).or_insert(Vec::new()).push(report.event.clone());
                 match report.event {
                     Event::Sunk { ship, .. } => {
                         sunk.insert(ship);
@@ -161,7 +164,16 @@ impl Admiralty {
         }
 
         for id in ShipId::ALL {
-            if !sunk.contains(&id) {
+            if sunk.contains(&id) {
+                admiralty.send_to_ship(
+                    id,
+                    GameOver {
+                        outcome: None,
+                        round: self.round,
+                        reason: EndReason::Sunk,
+                    },
+                );
+            } else {
                 admiralty.send_to_ship(
                     id,
                     RoundResult {
@@ -169,15 +181,6 @@ impl Admiralty {
                         events: event_map.remove(&id).unwrap_or_default(),
                         inbox: self.mail.get_letters(id),
                         rejected: rejections.remove(&id),
-                    },
-                );
-            } else {
-                admiralty.send_to_ship(
-                    id,
-                    GameOver {
-                        outcome: None,
-                        round: self.round,
-                        reason: EndReason::Sunk,
                     },
                 );
             }

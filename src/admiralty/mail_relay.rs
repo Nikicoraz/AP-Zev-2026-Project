@@ -1,3 +1,5 @@
+//! This module handles all things regarding [`Letter`]s between ships
+
 use logging::{LogContext, Source, relayed};
 use messages::harness_prelude::{Delivered, Letter, MAX_CHARACTERS, MAX_CLUES, MAX_LETTERS, Relayed};
 use shared::{Round, ShipId};
@@ -6,7 +8,6 @@ use views::MailRefused;
 
 pub struct MailRelay {
     vault: BTreeMap<ShipId, Vec<Delivered>>,
-    letters_sent: BTreeMap<ShipId, usize>,
 
     // A record of all the relayed letters that should be used by the cartographer??
     history: Vec<Relayed>,
@@ -16,7 +17,6 @@ impl MailRelay {
     pub fn new() -> MailRelay {
         MailRelay {
             vault: BTreeMap::new(),
-            letters_sent: BTreeMap::new(),
             history: Vec::new(),
         }
     }
@@ -43,7 +43,7 @@ impl MailRelay {
 
         self.vault
             .entry(letter.to)
-            .or_insert(Vec::new())
+            .or_default()
             .push(MailRelay::letter_to_delivered(from, round, letter));
 
         Ok(())
@@ -55,11 +55,11 @@ impl MailRelay {
         // Letters get logged as relayed only once they actually get delivered
         if let Some(letters) = &letters {
             for letter in letters {
-                self.record_letter(ship, letter.round, letter.clone())
+                self.record_letter(ship, letter.round, letter.clone());
             }
         }
 
-        letters.unwrap_or(Vec::new())
+        letters.unwrap_or_default()
     }
 
     // Maybe not used??
@@ -71,20 +71,20 @@ impl MailRelay {
         relayed(LogContext::new(Source::Admiralty), letter.from, to, &letter.text);
 
         self.history.push(Relayed {
-            round,
             from: letter.from,
             clues: letter.clues,
-            to,
             text: letter.text,
-        })
+            round,
+            to,
+        });
     }
 
     fn letter_to_delivered(from: ShipId, round: Round, letter: Letter) -> Delivered {
         Delivered {
-            from,
-            round,
             clues: letter.clues,
             text: letter.text,
+            from,
+            round,
         }
     }
 }

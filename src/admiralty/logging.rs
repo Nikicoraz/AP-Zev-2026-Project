@@ -1,3 +1,5 @@
+//! Logging for the admiralty
+
 use conformance::Chart;
 use logging::Fields;
 use messages::harness_prelude::Action;
@@ -35,6 +37,7 @@ fn rejection_to_string(rejection: Rejection) -> &'static str {
     }
 }
 
+/// Can panic if the [`ShipId`] does not have a view inside the [`Chart`]
 pub fn fields_from_action(action: Action, ship: ShipId, rejection: Rejection, chart: &impl Chart) -> Fields {
     let with_action = Fields {
         action: Some(action.name()),
@@ -51,7 +54,6 @@ pub fn fields_from_action(action: Action, ship: ShipId, rejection: Rejection, ch
             island: Some(island.0),
             ..with_action
         },
-        Action::AskClue => with_action,
         Action::Bombard { target } => Fields {
             other_ship: Some(target.0),
             ..with_action
@@ -74,11 +76,11 @@ pub fn fields_from_action(action: Action, ship: ShipId, rejection: Rejection, ch
         Action::Declare => Fields {
             cell: match chart.view_for(ship).expect("Ship does not have view").ship_status {
                 ShipStatus::Afloat { position, .. } => Some((position.q, position.r)),
-                _ => None,
+                ShipStatus::Sunk { .. } => None,
             },
             ..with_action
         },
-        Action::Hold => with_action,
+        // Hold + AskClue
         _ => with_action,
     }
 }

@@ -14,7 +14,6 @@ use rand::prelude::SliceRandom;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use shared::{Params, Round, Seed, ShipId, TurnMode, TurnToken};
-use shiptrait::ship_trait::ShipTrait;
 use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
 use std::time::Duration;
@@ -59,7 +58,7 @@ impl Admiralty {
                 game_seed,
                 chart,
             },
-            Err(e) => panic!("{:?} while generating chart with seed {}", e, game_seed),
+            Err(e) => panic!("{e:?} while generating chart with seed {game_seed}"),
         }
     }
 
@@ -77,7 +76,7 @@ impl Admiralty {
         // GameScope is the log object which logs the results of the game once it gets deallocated
         let mut gamescope = GameScope::new();
 
-        // TODO: Get the cartographer channels to the cartographer
+        // TODO: Give the cartographer channel to the cartographer
         let (mut admiralty, ship_channels, cartographer) = generate_all_channel_managers(CHANNEL_CAPACITY);
 
         // Start all the ships
@@ -87,7 +86,7 @@ impl Admiralty {
         loop {
             // Read and process all accumulated cartographer messages
             while let CommsOutcome::Success(Some(msg)) = admiralty.try_receive_from_cartographer() {
-                self.process_cartographer_message(msg);
+                self.process_cartographer_message(&msg);
             }
 
             // Only process actions if the admiralty is not paused
@@ -99,16 +98,16 @@ impl Admiralty {
 
                 match self.mode {
                     TurnMode::Sequential => {
-                        self.sequential_mode(&mut admiralty, &conflict_order, &mut round_rejections, &mut round_scope)
+                        self.sequential_mode(&mut admiralty, conflict_order, &mut round_rejections, &mut round_scope);
                     }
                     TurnMode::Simultaneous => {
-                        self.simultaneous_mode(&mut admiralty, &conflict_order, &mut round_rejections, &mut round_scope)
+                        self.simultaneous_mode(&mut admiralty, conflict_order, &mut round_rejections, &mut round_scope);
                     }
                 }
 
                 // Clear the expired list and set all expired ship actions to Hold
                 while let Some(ship) = self.expired.pop_first() {
-                    let evaluated = self.process_ship_actions(ship, Action::Hold);
+                    let evaluated = self.process_ship_action(ship, Action::Hold);
 
                     self.log_ship_action_result(evaluated, ship, &mut round_rejections, &mut round_scope);
                 }
@@ -118,7 +117,7 @@ impl Admiralty {
 
                 // If there's an outcome then the game has ended
                 if let Some(outcome) = self.chart.outcome() {
-                    self.send_gameover(&mut admiralty, outcome);
+                    self.send_gameover(&mut admiralty, &outcome);
                     // Exit game loop
                     break;
                 }
@@ -130,12 +129,12 @@ impl Admiralty {
                 while let CommsOutcome::Success(Some(x)) = admiralty.wait_receive_from_cartographer() {
                     match x {
                         CartographerToAdmiralty::Resume | CartographerToAdmiralty::Step => {
-                            self.process_cartographer_message(x);
+                            self.process_cartographer_message(&x);
 
                             // Exit the inner while loop
                             break;
                         }
-                        _ => self.process_cartographer_message(x),
+                        _ => self.process_cartographer_message(&x),
                     }
                 }
             }
