@@ -3,22 +3,25 @@
 #![allow(clippy::unused_self)]
 #![allow(clippy::match_same_arms)]
 
+use clues::Clue;
+use geometry::Map;
+use islandtrait::island::IslandResponse;
+use messages::harness_prelude::{
+    Action, AdmiraltyToShip, CommsOutcome, Delivered, EndReason, Letter, Outcome, ShipChannelManager,
+    ShipMessageManager, ShipToAdmiralty,
+};
+use shared::{IslandId, Params, Round, Seed, ShipId, TurnToken};
+use shiptrait::ship_trait::ShipTrait;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
-use ap_2026_common_code::islandtrait::island::IslandResponse;
-use ap_2026_common_code::shiptrait::ship_trait::ShipTrait;
-use ap_2026_common_code::views::{Event, Rejection, ShipView};
-use ap_2026_common_code::clues::Clue;
-use ap_2026_common_code::geometry::Map;
-use ap_2026_common_code::messages::harness_prelude::{Action, AdmiraltyToShip, CommsOutcome, Delivered, EndReason, Letter, Outcome, ShipChannelManager, ShipMessageManager, ShipToAdmiralty};
-use ap_2026_common_code::shared::{IslandId, Params, Round, Seed, ShipId, TurnToken};
+use views::{Event, Rejection, ShipView};
 
 struct WelcomeInfo<T> {
     ship: ShipId,
     roster: Vec<ShipId>,
     params: Params,
     map: T,
-    weather_seed: Seed
+    weather_seed: Seed,
 }
 
 #[derive(Debug, Default)]
@@ -38,7 +41,7 @@ struct Memory {
 pub struct Ship<T: Map + Clone + PartialEq + Send> {
     channel_manager: ShipChannelManager<T>,
     memory: Memory,
-    welcome: Option<WelcomeInfo<T>>
+    welcome: Option<WelcomeInfo<T>>,
 }
 
 impl<T: Map + Clone + PartialEq + Send> ShipTrait<T> for Ship<T> {
@@ -67,17 +70,37 @@ impl<T: Map + Clone + PartialEq + Send> ShipTrait<T> for Ship<T> {
 impl<T: Map + Clone + PartialEq + Send> Ship<T> {
     fn handle(&mut self, message: AdmiraltyToShip<T>) -> ControlFlow<()> {
         match message {
-            AdmiraltyToShip::Welcome { ship, roster, params, map, weather_seed } => {
-                self.on_welcome(WelcomeInfo { ship, roster, params, map, weather_seed });
+            AdmiraltyToShip::Welcome {
+                ship,
+                roster,
+                params,
+                map,
+                weather_seed,
+            } => {
+                self.on_welcome(WelcomeInfo {
+                    ship,
+                    roster,
+                    params,
+                    map,
+                    weather_seed,
+                });
                 ControlFlow::Continue(())
-            },
-            AdmiraltyToShip::RoundOpen { round, deadline_ms, view, token } => {
-                self.on_round_open(round, deadline_ms, &view, token)
-            },
-            AdmiraltyToShip::RoundResult { round, events, inbox, rejected } => {
+            }
+            AdmiraltyToShip::RoundOpen {
+                round,
+                deadline_ms,
+                view,
+                token,
+            } => self.on_round_open(round, deadline_ms, &view, token),
+            AdmiraltyToShip::RoundResult {
+                round,
+                events,
+                inbox,
+                rejected,
+            } => {
                 self.on_round_result(round, &events, inbox, rejected);
                 ControlFlow::Continue(())
-            },
+            }
             AdmiraltyToShip::GameOver { round, reason, outcome } => {
                 self.on_game_over(round, reason, outcome.as_ref());
                 ControlFlow::Break(())
@@ -89,7 +112,7 @@ impl<T: Map + Clone + PartialEq + Send> Ship<T> {
         self.welcome = Some(welcome);
     }
 
-    fn on_round_open(&mut self, round: Round, deadline_ms: u32, view: &ShipView, token: TurnToken) -> ControlFlow<()>{
+    fn on_round_open(&mut self, round: Round, deadline_ms: u32, view: &ShipView, token: TurnToken) -> ControlFlow<()> {
         let (action, outbox) = if self.welcome.is_some() {
             self.decide(round, deadline_ms, view)
         } else {
@@ -101,11 +124,17 @@ impl<T: Map + Clone + PartialEq + Send> Ship<T> {
             round,
             token,
             action,
-            outbox
+            outbox,
         })
     }
 
-    fn on_round_result(&mut self, _round: Round, events: &Vec<Event>, _inbox: Vec<Delivered>, rejected: Option<Rejection>) {
+    fn on_round_result(
+        &mut self,
+        _round: Round,
+        events: &Vec<Event>,
+        _inbox: Vec<Delivered>,
+        rejected: Option<Rejection>,
+    ) {
         if let Some(_rejection) = rejected {
             // yikes
         }
@@ -113,19 +142,17 @@ impl<T: Map + Clone + PartialEq + Send> Ship<T> {
             self.remember(event);
         }
     }
-    fn on_game_over(&mut self, _round: Round, _reason: EndReason, _outcome: Option<&Outcome>) {
-
-    }
+    fn on_game_over(&mut self, _round: Round, _reason: EndReason, _outcome: Option<&Outcome>) {}
 
     // Brain of the ship, returns which action to perform and letters to send
     fn decide(&mut self, _round: Round, _deadline_ms: u32, _view: &ShipView) -> (Action, Vec<Letter>) {
         (Action::Hold, Vec::new())
     }
 
-    fn submit(&mut self, submission: ShipToAdmiralty) -> ControlFlow<()>{
+    fn submit(&mut self, submission: ShipToAdmiralty) -> ControlFlow<()> {
         match self.channel_manager.send_to_admiralty(submission) {
-            CommsOutcome::Success(_) | CommsOutcome::Full | CommsOutcome::TimeOut => { ControlFlow::Continue(()) },
-            CommsOutcome::NonExistent => { ControlFlow::Break(()) }
+            CommsOutcome::Success(_) | CommsOutcome::Full | CommsOutcome::TimeOut => ControlFlow::Continue(()),
+            CommsOutcome::NonExistent => ControlFlow::Break(()),
         }
     }
 
@@ -133,17 +160,20 @@ impl<T: Map + Clone + PartialEq + Send> Ship<T> {
         let memory = &mut self.memory;
 
         match event {
-            Event::Answered { island, answer: IslandResponse::Respond(clue) } => {
+            Event::Answered {
+                island,
+                answer: IslandResponse::Respond(clue),
+            } => {
                 memory.island_clues.entry(*island).or_default().insert(*clue);
-            },
+            }
             Event::Inherited { from, clues } => {
                 for clue in clues {
                     memory.ship_clues.entry(*from).or_default().insert(*clue);
                 }
-            },
-            Event::AllianceFormed { .. } => {},
-            Event::AllianceBroken { .. } => {},
-            Event::Declared { .. } => {},
+            }
+            Event::AllianceFormed { .. } => {}
+            Event::AllianceBroken { .. } => {}
+            Event::Declared { .. } => {}
             _ => {}
         }
     }
