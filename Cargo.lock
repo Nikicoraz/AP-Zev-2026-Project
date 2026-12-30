@@ -126,7 +126,6 @@ dependencies = [
  "ap-2026-common-code-shiptrait",
  "ap-2026-common-code-views",
  "ap-2026-common-code-wind",
- "golden-gondola",
  "num-integer",
  "rand",
 ]
@@ -189,10 +188,6 @@ dependencies = [
  "r-efi",
  "rand_core",
 ]
-
-[[package]]
-name = "golden-gondola"
-version = "0.1.0"
 
 [[package]]
 name = "itoa"
